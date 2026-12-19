@@ -2,6 +2,10 @@ import Fastify, { LogController } from "fastify";
 import cookie from "@fastify/cookie";
 import helmet from "@fastify/helmet";
 import websocket from "@fastify/websocket";
+import fastifyStatic from "@fastify/static";
+import { join } from "node:path";
+import { dailyBackup, type BackupOptions } from "./backup.js";
+import { createJobApp } from "./jobs.js";
 import type { WebSocket } from "ws";
 import * as oidc from "openid-client";
 import { createHash, randomBytes } from "node:crypto";
@@ -29,8 +33,22 @@ export async function createApp(options: {
   googleClientId?: string;
   googleClientSecret?: string;
   allowlist?: string[];
+  webRoot?: string;
+  jobs?: { token: string; backup: BackupOptions };
 }) {
-  const origin = new URL(options.origin).origin;
+  const url = new URL(options.origin);
+  const origin = url.origin;
+  if (
+    !["http:", "https:"].includes(url.protocol) ||
+    url.username ||
+    url.password ||
+    url.pathname !== "/" ||
+    url.search ||
+    url.hash
+  )
+    throw new Error("PUBLIC_URL must be an HTTP(S) origin");
+  if (options.environment === "production" && url.protocol !== "https:")
+    throw new Error("Production requires an HTTPS PUBLIC_URL");
   if (
     options.testOidc &&
     (!["test", "development"].includes(options.environment) ||
@@ -44,9 +62,31 @@ export async function createApp(options: {
     ajv: { customOptions: { coerceTypes: false, removeAdditional: false } },
   });
   await app.register(cookie);
-  await app.register(helmet);
+  await app.register(helmet, {
+    strictTransportSecurity: url.protocol === "https:",
+    contentSecurityPolicy: {
+      directives: {
+        connectSrc: ["'self'", origin.replace(/^http/, "ws")],
+        ...(url.protocol === "http:" ? { upgradeInsecureRequests: null } : {}),
+      },
+    },
+  });
   await app.register(websocket, { options: { maxPayload: 1024 } });
-  const db = await openDatabase(options.database);
+  const { db, sqlite } = await openDatabase(
+    options.database,
+    options.jobs?.backup,
+  );
+  const jobs =
+    options.jobs &&
+    createJobApp({
+      token: options.jobs.token,
+      backup: () => dailyBackup(sqlite, options.jobs!.backup),
+      logging: options.environment !== "test",
+    });
+  if (jobs) {
+    app.decorate("jobs", jobs);
+    app.addHook("preClose", async () => jobs.close());
+  }
   app.addHook("onClose", async () => {
     await db.destroy();
   });
@@ -120,6 +160,17 @@ export async function createApp(options: {
     { state: string; nonce: string; verifier: string; expires: number }
   >();
   app.get("/healthz", async () => ({ status: "ok" }));
+  if (options.webRoot) {
+    await app.register(fastifyStatic, { root: options.webRoot, serve: false });
+    await app.register(fastifyStatic, {
+      root: join(options.webRoot, "assets"),
+      prefix: "/assets/",
+      decorateReply: false,
+    });
+    app.get("/", async (_request, reply) =>
+      reply.header("Cache-Control", "no-store").sendFile("index.html"),
+    );
+  }
   app.get("/auth/login", async (_request, reply) => {
     const now = Date.now();
     for (const [id, attempt] of attempts)
@@ -366,6 +417,9 @@ export async function createApp(options: {
 }
 
 declare module "fastify" {
+  interface FastifyInstance {
+    jobs?: FastifyInstance;
+  }
   interface FastifyRequest {
     user: { id: number; name: string };
   }

@@ -1,0 +1,40 @@
+services:
+  api:
+    image: ${API_IMAGE:-household-maintenance-api:local}
+    build:
+      context: .
+      dockerfile: deploy/api.Dockerfile
+    environment:
+      NODE_ENV: production
+      TEST_OIDC: "0"
+      PUBLIC_URL: ${PUBLIC_URL:-}
+      GOOGLE_CLIENT_ID: ${GOOGLE_CLIENT_ID:-}
+      GOOGLE_CLIENT_SECRET: ${GOOGLE_CLIENT_SECRET:-}
+      ALLOWLIST: ${ALLOWLIST:-}
+      SCHEDULER_TOKEN: ${SCHEDULER_TOKEN:-}
+      BACKUP_KEY: ${BACKUP_KEY:-}
+    volumes:
+      - database:/data
+      - backups:/backups
+    tmpfs:
+      - /tmp:rw,noexec,nosuid,nodev,mode=1777
+    healthcheck:
+      test:
+        [
+          "CMD",
+          "node",
+          "-e",
+          "fetch('http://127.0.0.1:3000/healthz').then(r => { if (!r.ok) process.exit(1) }).catch(() => process.exit(1))",
+        ]
+      interval: 15s
+      timeout: 5s
+      start_period: 60s
+      retries: 4
+    restart: unless-stopped
+    stop_grace_period: 150s
+    security_opt:
+      - no-new-privileges:true
+
+volumes:
+  database:
+  backups:

@@ -18,7 +18,7 @@ For each complete work item, the coordinating agent:
 3. Resolves findings with the implementation agent, verifies the resulting changes with both reviewers and reruns the applicable checks before marking the item complete.
 4. Inspects the exact changes to be committed for private data, secrets and unrelated work. Commits the completed item to `main` using a Conventional Commit. Pushes to `main` once an authorised remote has been configured. Only the coordinating agent commits or pushes.
 
-During the pre-deployment development phase, direct commits and pushes to `main`, including an authorised public remote, are agreed temporary exceptions to the branch and PR requirements in DEV-1 and REPO-3. Keep `main` deployable and retain all other testing, review and security requirements. Before public publication, verify that the repository and its history contain no private information and configure the other public-repository security controls in REPO-3. Before enabling continuous deployment or production use, configure the protected branch, PR and CI workflow required by REPO-3, DEV-1, DEV-2 and CD-4. See `docs/adr/0004-agent-review-workflow.md`.
+During the pre-deployment development phase, direct commits and pushes to `main`, including an authorised public remote, are agreed temporary exceptions to the branch and PR requirements in DEV-1 and REPO-3. Keep `main` deployable and retain all other testing, review and security requirements. Before public publication, verify that the repository and its history contain no private information and configure the other public-repository security controls in REPO-3. Before enabling external deployment automation or production use, configure the protected branch, PR and CI workflow required by REPO-3, DEV-1 and DEV-2. See `docs/adr/0004-agent-review-workflow.md`.
 
 ## Boundaries
 
@@ -27,5 +27,5 @@ During the pre-deployment development phase, direct commits and pushes to `main`
 - Enforce sessions centrally, verify Google OIDC identity and allowlisted verified emails, pin the subject, and protect state-changing requests against CSRF. Local automated testing uses an explicitly environment-gated test OIDC stub. Never introduce an auth bypass.
 - Keep dependencies minimal, maintained, permissively licensed and pinned. Lock the dependency graph. Ask before installing tools, escalating permissions, accessing credentials or personal files, publishing repositories or deploying.
 - Use the delivery workflow above and Conventional Commits. Keep `main` deployable.
-- Implement scheduled jobs through authenticated internal-only endpoints. The first planned job is `backup`. See the technical spec for scheduler, deployment and recovery requirements.
+- Expose the `backup` job through an authenticated loopback-only endpoint and one-shot trigger run by the existing server. See the technical spec for external scheduling, deployment and recovery requirements.
 - Explain choices, commands and verification in accessible UK English. Refine only the next increment with the product owner.

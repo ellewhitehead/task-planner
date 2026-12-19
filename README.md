@@ -27,3 +27,45 @@ corepack pnpm build
 ```
 
 For the browser test, run `corepack pnpm exec playwright install chromium` once, then `corepack pnpm test:e2e`.
+
+## Run the packaged local demo with Docker
+
+This uses the same API image as the production Compose configuration, with a localhost-only test sign-in. It requires Docker with the Compose v2.24.4 or later.
+
+```sh
+docker compose up --build
+```
+
+Open http://localhost:3000 in Chrome. The packaged frontend is served by the API. Use synthetic task data. A named Docker volume persists SQLite separately from the source-development demo database. Stop with Ctrl+C or use `docker compose down` to remove the containers while preserving their volumes.
+
+Call the backup manually through the one-shot trigger inside the API container:
+
+```sh
+docker compose exec -T api node apps/api/src/run-backup.js
+```
+
+The local override uses a fixed demonstration key and scheduler token. Production needs the host's confidential values instead.
+
+## Production prerequisites
+
+The existing deployment server manages deployment orchestration, scheduling and its own Cloudflare Tunnel. Build or obtain the application image tagged with an immutable Git SHA, and configure the production environment outside Git using `.env.example` as a reference. Follow the [Google OAuth setup guide](docs/google-oauth-setup.md) for separate development and production clients. Generate the scheduler token with `openssl rand -hex 32` and a separate backup encryption key with `openssl rand -base64 32`. Store the backup key securely outside the database host so it remains available for recovery. Never paste these values into source files or chat.
+
+The `cloudflare` external Docker network must already exist and contain the managed tunnel. Configure its application hostname to route to `http://household-maintenance-api:3000`. The production Compose configuration does not include a tunnel service or publish any container port to the host. Ensure Cloudflare HTTPS is configured as approved in the technical requirements. The authenticated backup listener binds to container loopback only; no job port is published.
+
+Use the explicit production files to exclude the automatic local override. Validate configuration and start the stack with the existing server's deployment mechanism:
+
+```sh
+docker compose --env-file /path/to/host.env -f compose.yml -f compose.prod.yml config --quiet
+docker compose --env-file /path/to/host.env -f compose.yml -f compose.prod.yml pull
+docker compose --env-file /path/to/host.env -f compose.yml -f compose.prod.yml up -d --no-build
+```
+
+The deployment mechanism must take a fresh consistent backup immediately before replacing a production version, use the matching immutable image and Compose configuration, check application health, and surface failures. The nightly backup trigger may reuse a snapshot from earlier on the same UTC date, so agree a fresh pre-deployment backup mechanism with the server administrator and technical stakeholder before deployment.
+
+Configure the existing server scheduler to invoke the following command nightly in the application Compose project with an explicit timezone:
+
+```sh
+docker compose --env-file /path/to/host.env -f compose.yml -f compose.prod.yml exec -T api node apps/api/src/run-backup.js
+```
+
+The trigger reads `SCHEDULER_TOKEN` from the container environment, sends it only to the loopback job listener and exits nonzero if the operation fails or times out. See [backup and recovery](docs/backup-recovery.md) for launch requirements.

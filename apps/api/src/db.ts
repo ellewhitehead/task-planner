@@ -1,4 +1,7 @@
 import Database from "better-sqlite3";
+import { existsSync } from "node:fs";
+import { randomUUID } from "node:crypto";
+import { writeSnapshot, type BackupOptions } from "./backup.js";
 import { Kysely, Migrator, SqliteDialect, type Generated } from "kysely";
 
 interface Schema {
@@ -22,7 +25,8 @@ interface Schema {
   };
 }
 
-export async function openDatabase(filename: string) {
+export async function openDatabase(filename: string, backup?: BackupOptions) {
+  const alreadyExists = filename !== ":memory:" && existsSync(filename);
   const sqlite = new Database(filename);
   sqlite.pragma("journal_mode = WAL");
   sqlite.pragma("foreign_keys = ON");
@@ -80,11 +84,25 @@ export async function openDatabase(filename: string) {
       },
     },
   });
-  const result = await migrator.migrateToLatest();
-  if (result.error) {
+  try {
+    if (
+      alreadyExists &&
+      backup &&
+      (await migrator.getMigrations()).some(
+        (migration) => !migration.executedAt,
+      )
+    )
+      await writeSnapshot(
+        sqlite,
+        backup,
+        `migration-${Date.now()}-${randomUUID()}.enc`,
+      );
+    const result = await migrator.migrateToLatest();
+    if (result.error) throw result.error;
+    return { db, sqlite };
+  } catch (error) {
     await db.destroy();
-    throw result.error;
+    throw error;
   }
-  return db;
 }
-export type AppDatabase = Awaited<ReturnType<typeof openDatabase>>;
+export type AppDatabase = Awaited<ReturnType<typeof openDatabase>>["db"];

@@ -1,4 +1,6 @@
 /PROJECT_HANDOVER.md
+/GOOGLE_OAUTH_LOCAL.md
+/NEXT_TASK.md
 .env
 .env.*
 !.env.example
@@ -12,3 +14,7 @@ coverage/
 .DS_Store
 playwright-report/
 test-results/
+
+compiled/
+*.enc
+*.partial

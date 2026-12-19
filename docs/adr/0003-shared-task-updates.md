@@ -1,6 +1,6 @@
 # 0003. Shared task updates
 
-Status: proposed for technical stakeholder review.
+Status: accepted by the technical stakeholder.
 
 Use the maintained MIT-licensed Fastify WebSocket plugin for immediate shared task updates. Each authenticated browser connects to `/api/events` using the session cookie and exact application origin. The API sends a `tasks-changed` notification after a successful database mutation. The browser then fetches the current task list through the REST API, including on reconnection.
 

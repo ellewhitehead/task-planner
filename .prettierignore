@@ -4,3 +4,5 @@ pnpm-lock.yaml
 PROJECT_HANDOVER.md
 TECHNICAL_SPEC.md
 packages/shared/src/api.ts
+
+compiled/

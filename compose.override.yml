@@ -1,0 +1,19 @@
+# Used automatically by Docker Compose for the local synthetic demo.
+services:
+  api:
+    image: household-maintenance-api:local
+    environment:
+      NODE_ENV: development
+      TEST_OIDC: ${TEST_OIDC:-1}
+      PUBLIC_URL: http://localhost:3000
+      SCHEDULER_TOKEN: ${SCHEDULER_TOKEN:-local-demo-scheduler-token}
+      BACKUP_KEY: ${BACKUP_KEY:-AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=}
+    ports:
+      - "127.0.0.1:3000:3000"
+
+# Keep synthetic and real Google identities in separate local volumes.
+volumes:
+  database:
+    name: ${COMPOSE_PROJECT_NAME}_local_database_${TEST_OIDC:-1}
+  backups:
+    name: ${COMPOSE_PROJECT_NAME}_local_backups_${TEST_OIDC:-1}

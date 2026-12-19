@@ -1,6 +1,6 @@
 # 0001. SQLite access
 
-Status: proposed for technical stakeholder review.
+Status: accepted by the technical stakeholder.
 
 Use Kysely as the typed query builder and migration runner with the required better-sqlite3 driver. Kysely supports typed SQL queries and explicit migration ordering while retaining SQLite transactions and constraints. The first increment will verify real SQLite persistence and integrity using this combination.
 
