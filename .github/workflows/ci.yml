@@ -1,0 +1,117 @@
+name: CI
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+jobs:
+  checks:
+    name: Application checks
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Secret scan
+        run: |
+          docker run --rm --network none \
+            --user "$(id -u):$(id -g)" \
+            --volume "$GITHUB_WORKSPACE:/repo:ro" \
+            ghcr.io/gitleaks/gitleaks:v8.30.1@sha256:c00b6bd0aeb3071cbcb79009cb16a60dd9e0a7c60e2be9ab65d25e6bc8abbb7f \
+            git --redact=100 --log-opts="--all HEAD" /repo
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version-file: package.json
+          package-manager-cache: false
+      - name: Install pinned dependencies
+        run: |
+          corepack enable
+          corepack pnpm install --frozen-lockfile
+      - name: Dependency scan
+        run: corepack pnpm audit
+      - name: Format
+        run: corepack pnpm format:check
+      - name: Lint
+        run: corepack pnpm lint
+      - name: Type check
+        run: corepack pnpm typecheck
+      - name: Unit and integration tests
+        run: corepack pnpm test
+      - name: Build
+        run: corepack pnpm build
+      - name: Install Chromium
+        run: corepack pnpm exec playwright install --with-deps chromium
+      - name: Browser smoke test
+        run: corepack pnpm test:e2e
+
+  pr-image:
+    name: Pull request image
+    if: github.event_name == 'pull_request'
+    needs: checks
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          persist-credentials: false
+      - name: Build API image
+        run: docker build --platform linux/amd64 -f deploy/api.Dockerfile .
+
+  publish:
+    name: Publish immutable API image
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    needs: checks
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    permissions:
+      contents: read
+      packages: write
+    concurrency:
+      group: image-${{ github.sha }}
+      cancel-in-progress: false
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          persist-credentials: false
+      - name: Sign in to GHCR
+        env:
+          GHCR_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: printf '%s' "$GHCR_TOKEN" | docker login ghcr.io --username "$GITHUB_ACTOR" --password-stdin
+      - name: Check immutable image tag
+        id: image
+        run: |
+          repository="$(printf '%s' "$GITHUB_REPOSITORY" | tr '[:upper:]' '[:lower:]')"
+          image="ghcr.io/$repository:$GITHUB_SHA"
+          echo "tag=$image" >> "$GITHUB_OUTPUT"
+          if docker manifest inspect "$image" >/dev/null 2>"$RUNNER_TEMP/manifest-error"; then
+            echo "Image already published for this commit"
+            echo "exists=true" >> "$GITHUB_OUTPUT"
+          elif grep -Eiq 'no such manifest:|manifest unknown|name unknown' "$RUNNER_TEMP/manifest-error"; then
+            echo "exists=false" >> "$GITHUB_OUTPUT"
+          else
+            echo "Unable to determine whether image tag exists" >&2
+            exit 1
+          fi
+      - name: Build and publish API image
+        if: steps.image.outputs.exists == 'false'
+        env:
+          IMAGE: ${{ steps.image.outputs.tag }}
+        run: |
+          docker build --platform linux/amd64 -f deploy/api.Dockerfile \
+            --label "org.opencontainers.image.source=$GITHUB_SERVER_URL/$GITHUB_REPOSITORY" \
+            --label "org.opencontainers.image.revision=$GITHUB_SHA" \
+            --tag "$IMAGE" .
+          docker push "$IMAGE"
+      - name: Report published image digest
+        env:
+          IMAGE: ${{ steps.image.outputs.tag }}
+        run: docker buildx imagetools inspect "$IMAGE"
+      - name: Sign out of GHCR
+        if: always()
+        run: docker logout ghcr.io

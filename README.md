@@ -28,6 +28,20 @@ corepack pnpm build
 
 For the browser test, run `corepack pnpm exec playwright install chromium` once, then `corepack pnpm test:e2e`.
 
+## Continuous integration and public repository setup
+
+The GitHub Actions workflow runs application checks, including a dependency audit and a redacted secret scan of Git history, on every pull request and push to `main`. The pull request image build checks the production Dockerfile on Linux amd64. Each successful push to `main` builds and publishes the API image to GHCR with the full commit SHA as its tag. The publishing job checks for an existing image before building so a rerun can reuse the published image. An unexpected registry error fails the job. Only publishing requires package write permission.
+
+The following repository settings must be configured in GitHub when setting up the authorised public remote:
+
+- Review the repository and Git history for private data before publication. Enable secret scanning, push protection and Dependabot alerts.
+- Set the default workflow token permissions to read-only. Keep forked pull request workflows restricted to read-only tokens, without secrets, and review changes to workflows carefully.
+- Require two-factor authentication for maintainers and limit repository and package write access to the trusted maintainers.
+- Before enabling external deployment automation or production use, protect `main` with pull requests and required passing checks named `Application checks` and `Pull request image`, restrict who can update the branch and disable force-pushes. Apply these rules to maintainers as well. Direct pushes during the agreed pre-deployment development phase are temporary.
+- Once the first image has been published, ensure the package is linked to this repository, grant the workflow repository access and make the package public. GHCR packages may initially be private. Verify anonymous pulls and the published image's digest. Limit permission to publish or delete versions.
+
+These settings must be established and verified by the repository administrator. See [GitHub's container registry guide](https://docs.github.com/en/packages/working-with-a-github-packages-registry/working-with-the-container-registry) and [protected branch guide](https://docs.github.com/en/repositories/configuring-branches-and-merges-in-your-repository/managing-protected-branches/about-protected-branches).
+
 ## Run the packaged local demo with Docker
 
 This uses the same API image as the production Compose configuration, with a localhost-only test sign-in. It requires Docker with the Compose v2.24.4 or later.
@@ -48,7 +62,7 @@ The local override uses a fixed demonstration key and scheduler token. Productio
 
 ## Production prerequisites
 
-The existing deployment server manages deployment orchestration, scheduling and its own Cloudflare Tunnel. Build or obtain the application image tagged with an immutable Git SHA, and configure the production environment outside Git using `.env.example` as a reference. Follow the [Google OAuth setup guide](docs/google-oauth-setup.md) for separate development and production clients. Generate the scheduler token with `openssl rand -hex 32` and a separate backup encryption key with `openssl rand -base64 32`. Store the backup key securely outside the database host so it remains available for recovery. Never paste these values into source files or chat.
+The existing deployment server manages deployment orchestration, scheduling and its own Cloudflare Tunnel. Obtain the Linux amd64 image published by successful CI for the intended Git SHA, and use the Compose files from that same commit. The image address is `ghcr.io/<owner>/<repository>:<full-commit-sha>` with a lower-case owner and repository. Record the registry digest from CI and use `ghcr.io/<owner>/<repository>@sha256:<digest>` for `API_IMAGE` to pin the exact published image independently of its tag. Keep the corresponding commit SHA with the deployment configuration. Configure the production environment outside Git using `.env.example` as a reference. Follow the [Google OAuth setup guide](docs/google-oauth-setup.md) for separate development and production clients. Generate the scheduler token with `openssl rand -hex 32` and a separate backup encryption key with `openssl rand -base64 32`. Store the backup key securely outside the database host so it remains available for recovery. Never paste these values into source files or chat.
 
 The `cloudflare` external Docker network must already exist and contain the managed tunnel. Configure its application hostname to route to `http://household-maintenance-api:3000`. The production Compose configuration does not include a tunnel service or publish any container port to the host. Ensure Cloudflare HTTPS is configured as approved in the technical requirements. The authenticated backup listener binds to container loopback only; no job port is published.
 

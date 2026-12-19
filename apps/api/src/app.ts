@@ -168,7 +168,9 @@ export async function createApp(options: {
       decorateReply: false,
     });
     app.get("/", async (_request, reply) =>
-      reply.header("Cache-Control", "no-store").sendFile("index.html"),
+      reply
+        .header("Cache-Control", "no-store")
+        .sendFile("index.html", { cacheControl: false }),
     );
   }
   app.get("/auth/login", async (_request, reply) => {

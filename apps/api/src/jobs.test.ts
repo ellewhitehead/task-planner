@@ -105,6 +105,11 @@ test("separate listener snapshots SQLite consistently, encrypts and restores, an
     join(webRoot, "assets", "app.js"),
     "console.log('synthetic');",
   );
+  await writeFile(join(webRoot, "private.txt"), "synthetic private marker");
+  await writeFile(
+    join(webRoot, "assets", ".hidden"),
+    "synthetic hidden marker",
+  );
   const app = await createApp({
     database,
     origin,
@@ -114,8 +119,30 @@ test("separate listener snapshots SQLite consistently, encrypts and restores, an
     jobs: { token, backup: { key, directory } },
   });
   try {
-    assert.match((await app.inject("/")).body, /Packaged frontend/);
-    assert.equal((await app.inject("/assets/app.js")).statusCode, 200);
+    const frontend = await app.inject("/");
+    assert.equal(frontend.statusCode, 200);
+    assert.match(frontend.body, /Packaged frontend/);
+    assert.equal(frontend.headers["cache-control"], "no-store");
+    const asset = await app.inject("/assets/app.js");
+    assert.equal(asset.statusCode, 200);
+    assert.match(asset.headers["content-type"] ?? "", /javascript/);
+    assert.equal(asset.body, "console.log('synthetic');");
+    for (const url of [
+      "/private.txt",
+      "/assets/../private.txt",
+      "/assets/%2e%2e/private.txt",
+      "/assets/%2e%2e%2fprivate.txt",
+      "/assets/.hidden",
+      "/assets/%2ehidden",
+      "/assets/../api/tasks",
+    ]) {
+      const response = await app.inject(url);
+      assert.ok(
+        response.statusCode >= 400 && response.statusCode < 500,
+        `Unexpected response for ${url}`,
+      );
+      assert.doesNotMatch(response.body, /synthetic (private|hidden) marker/);
+    }
     assert.equal((await app.inject("/api/tasks")).statusCode, 401);
     assert.equal((await app.inject(request)).statusCode, 404);
     const jobs = app.jobs!;
