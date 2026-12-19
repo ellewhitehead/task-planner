@@ -1,0 +1,14 @@
+/PROJECT_HANDOVER.md
+.env
+.env.*
+!.env.example
+node_modules/
+dist/
+coverage/
+*.sqlite
+*.sqlite-*
+*.db
+*.db-*
+.DS_Store
+playwright-report/
+test-results/
