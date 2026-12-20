@@ -247,6 +247,7 @@ export async function createApp(options: {
           .where("email", "=", email)
           .executeTakeFirst();
         if (user && user.subject !== subject) return false;
+        const userChanged = !user || user.name !== name;
         if (!user)
           user = await trx
             .insertInto("users")
@@ -272,7 +273,7 @@ export async function createApp(options: {
             expires: Date.now() + idleSeconds * 1000,
           })
           .execute();
-        return true;
+        return { userChanged };
       });
       if (!accepted) {
         request.log.info({ event: "login_denied" }, "Login denied");
@@ -282,6 +283,7 @@ export async function createApp(options: {
         ...cookieOptions,
         maxAge: idleSeconds,
       });
+      if (accepted.userChanged) await notifyTasksChanged();
       request.log.info({ event: "login_success" }, "Login succeeded");
       return reply.redirect("/");
     } catch {
@@ -348,6 +350,12 @@ export async function createApp(options: {
         database
           .selectFrom("tasks")
           .leftJoin("users", "users.id", "tasks.completed_by")
+          .leftJoin(
+            "users as responsible",
+            "responsible.id",
+            "tasks.responsible_by",
+          )
+          .leftJoin("users as claimant", "claimant.id", "tasks.claimed_by")
           .select([
             "tasks.id",
             "tasks.name",
@@ -362,10 +370,21 @@ export async function createApp(options: {
             "tasks.repeat_mode",
             "tasks.repeat_unit",
             "tasks.repeat_interval",
+            "tasks.responsible_by",
+            "responsible.name as responsible_by_name",
+            "tasks.claimed_by",
+            "claimant.name as claimed_by_name",
           ]);
       api.get("/tasks", async () =>
         taskQuery().orderBy("tasks.id", "desc").execute(),
       );
+      const allowedUser = async (database: typeof db, id: number) =>
+        !!(await database
+          .selectFrom("users")
+          .select("id")
+          .where("id", "=", id)
+          .where("email", "in", [...allowed])
+          .executeTakeFirst());
       api.get("/users", async () =>
         db
           .selectFrom("users")
@@ -391,6 +410,7 @@ export async function createApp(options: {
           const name = request.body.name.trim();
           const due = request.body.due_date ?? null;
           const recurrence = request.body.recurrence;
+          const responsible = request.body.responsible_by ?? null;
           if (!name || (recurrence && !due))
             return reply.code(400).send({
               error: "Enter a task name and first due date for repeating tasks",
@@ -408,10 +428,13 @@ export async function createApp(options: {
             return reply.code(400).send({ error: "Repeat date out of range" });
           const now = new Date().toISOString();
           const created = await db.transaction().execute(async (trx) => {
+            if (responsible !== null && !(await allowedUser(trx, responsible)))
+              return null;
             const task = await trx
               .insertInto("tasks")
               .values({
                 name,
+                responsible_by: responsible,
                 due_date: due,
                 created_by: request.user.id,
                 updated_by: request.user.id,
@@ -432,6 +455,10 @@ export async function createApp(options: {
               .where("tasks.id", "=", task.id)
               .executeTakeFirstOrThrow();
           });
+          if (!created)
+            return reply
+              .code(400)
+              .send({ error: "Select an available household member" });
           await notifyTasksChanged();
           return reply.code(201).send(created);
         },
@@ -442,6 +469,10 @@ export async function createApp(options: {
         "reschedule",
         "correct",
         "undo",
+        "claim",
+        "release",
+        "take-over",
+        "responsibility",
       ] as const) {
         api.post<{ Params: { id: string }; Body: unknown }>(
           `/tasks/:id/${action}`,
@@ -460,7 +491,9 @@ export async function createApp(options: {
                         ? contract.components.schemas.Reschedule
                         : action === "correct"
                           ? contract.components.schemas.Completion
-                          : contract.components.schemas.Version,
+                          : action === "responsibility"
+                            ? contract.components.schemas.Responsibility
+                            : contract.components.schemas.Version,
                   }),
             },
           },
@@ -472,7 +505,8 @@ export async function createApp(options: {
             const body = raw as
               | Partial<
                   components["schemas"]["Completion"] &
-                    components["schemas"]["Reschedule"]
+                    components["schemas"]["Reschedule"] &
+                    components["schemas"]["Responsibility"]
                 >
               | undefined;
             if (
@@ -542,12 +576,7 @@ export async function createApp(options: {
                   : task.version !== 0 || task.series_id !== null
               )
                 return 409;
-              if (
-                (action === "complete" ||
-                  action === "skip" ||
-                  action === "reschedule") &&
-                resolved
-              )
+              if (resolved && action !== "correct" && action !== "undo")
                 return 409;
               if (action === "skip" && !task.series_id) return 409;
               if (action === "reschedule" && task.series_id && !body?.due_date)
@@ -558,13 +587,7 @@ export async function createApp(options: {
                 action === "complete" ||
                 (action === "correct" && body?.completed_by !== undefined)
               ) {
-                const user = await trx
-                  .selectFrom("users")
-                  .select("id")
-                  .where("id", "=", person)
-                  .where("email", "in", [...allowed])
-                  .executeTakeFirst();
-                if (!user) return 400;
+                if (!(await allowedUser(trx, person))) return 400;
               }
               const successor =
                 task.series_id && (action === "undo" || action === "correct")
@@ -583,7 +606,9 @@ export async function createApp(options: {
                 (!successor ||
                   successor.completed_at ||
                   successor.skipped_at ||
-                  successor.due_date !== successor.scheduled_date)
+                  successor.due_date !== successor.scheduled_date ||
+                  successor.claimed_by !== null ||
+                  successor.responsible_by !== task.responsible_by)
               )
                 return 409;
               const audit = {
@@ -591,7 +616,40 @@ export async function createApp(options: {
                 updated_at: now,
                 updated_by: request.user.id,
               };
-              if (action === "reschedule") {
+              if (action === "responsibility") {
+                const responsible = body!.responsible_by ?? null;
+                if (
+                  responsible !== null &&
+                  !(await allowedUser(trx, responsible))
+                )
+                  return 400;
+                await trx
+                  .updateTable("tasks")
+                  .set({ ...audit, responsible_by: responsible })
+                  .where("id", "=", id)
+                  .execute();
+              } else if (
+                action === "claim" ||
+                action === "release" ||
+                action === "take-over"
+              ) {
+                if (
+                  (action === "claim" && task.claimed_by !== null) ||
+                  (action === "release" && task.claimed_by === null) ||
+                  (action === "take-over" &&
+                    (task.claimed_by === null ||
+                      task.claimed_by === request.user.id))
+                )
+                  return 409;
+                await trx
+                  .updateTable("tasks")
+                  .set({
+                    ...audit,
+                    claimed_by: action === "release" ? null : request.user.id,
+                  })
+                  .where("id", "=", id)
+                  .execute();
+              } else if (action === "reschedule") {
                 await trx
                   .updateTable("tasks")
                   .set({ ...audit, due_date: body?.due_date ?? null })
@@ -648,8 +706,9 @@ export async function createApp(options: {
                           completed_at: task.completed_at ?? now,
                           completion_date: date,
                           completed_by: person,
+                          claimed_by: null,
                         }
-                      : { skipped_at: now }),
+                      : { skipped_at: now, claimed_by: null }),
                   })
                   .where("id", "=", id)
                   .execute();
@@ -676,6 +735,7 @@ export async function createApp(options: {
                     .insertInto("tasks")
                     .values({
                       name: task.name,
+                      responsible_by: task.responsible_by,
                       due_date: next,
                       scheduled_date: next,
                       previous_id: id,

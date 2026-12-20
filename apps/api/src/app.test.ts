@@ -633,6 +633,11 @@ test("recurrence migration preserves existing one-off tasks and completion histo
           .selectAll()
           .orderBy("id")
           .execute();
+        assert.ok(
+          rows.every(
+            (row) => row.responsible_by === null && row.claimed_by === null,
+          ),
+        );
         assert.deepEqual(
           rows.map((row) => [
             row.id,
@@ -654,3 +659,235 @@ test("recurrence migration preserves existing one-off tasks and completion histo
     await rm(folder, { recursive: true, force: true });
   }
 });
+
+test(
+  "household users coordinate recurring occurrences without restricting completion",
+  { timeout: 10_000 },
+  async () => {
+    const app = await createApp({
+      database: ":memory:",
+      origin,
+      testOidc: true,
+      environment: "test",
+    });
+    try {
+      const first = await signIn(app, "first");
+      const firstCookies = {
+        session: first.cookies.find((cookie) => cookie.name === "session")!
+          .value,
+      };
+      const socket = await app.injectWS("/api/events", {
+        headers: { origin, cookie: `session=${firstCookies.session}` },
+      });
+      const loginNotification = once(socket, "message");
+      const second = await signIn(app, "second");
+      assert.equal(String((await loginNotification)[0]), "tasks-changed");
+      const loginSocketClosed = once(socket, "close");
+      socket.terminate();
+      await loginSocketClosed;
+      const secondCookies = {
+        session: second.cookies.find((cookie) => cookie.name === "session")!
+          .value,
+      };
+      const users = (
+        await app.inject({ url: "/api/users", cookies: firstCookies })
+      ).json();
+      assert.deepEqual(
+        users.map((user: { name: string }) => user.name),
+        ["Demo user 1", "Demo user 2"],
+      );
+      assert.deepEqual(Object.keys(users[0]).sort(), ["id", "name"]);
+      const firstId = users[0].id;
+      const secondId = users[1].id;
+      const send = (
+        cookies: typeof firstCookies,
+        path: string,
+        payload: object,
+      ) =>
+        app.inject({
+          method: "POST",
+          url: path,
+          cookies,
+          headers: { origin },
+          payload,
+        });
+      const invalid = await send(firstCookies, "/api/tasks", {
+        name: "Invalid responsibility",
+        responsible_by: 99999,
+      });
+      assert.equal(invalid.statusCode, 400);
+      const created = await send(firstCookies, "/api/tasks", {
+        name: "Clean sink",
+        due_date: "2024-01-01",
+        recurrence: { mode: "after_completion", unit: "weeks", interval: 1 },
+        responsible_by: secondId,
+      });
+      assert.equal(created.statusCode, 201, created.body);
+      const task = created.json();
+      assert.equal(task.responsible_by_name, "Demo user 2");
+      assert.equal(task.claimed_by, null);
+      const action = (
+        cookies: typeof firstCookies,
+        id: number,
+        name: string,
+        version: number,
+        details: object = {},
+      ) => send(cookies, `/api/tasks/${id}/${name}`, { version, ...details });
+      assert.equal(
+        (
+          await app.inject({
+            method: "POST",
+            url: `/api/tasks/${task.id}/claim`,
+            headers: { origin },
+            payload: { version: 0 },
+          })
+        ).statusCode,
+        401,
+      );
+      assert.equal(
+        (
+          await app.inject({
+            method: "POST",
+            url: `/api/tasks/${task.id}/claim`,
+            cookies: firstCookies,
+            headers: { origin: "https://other.example" },
+            payload: { version: 0 },
+          })
+        ).statusCode,
+        403,
+      );
+      assert.equal(
+        (
+          await action(firstCookies, task.id, "responsibility", 0, {
+            responsible_by: 99999,
+          })
+        ).statusCode,
+        400,
+      );
+      const claim = await action(firstCookies, task.id, "claim", 0);
+      assert.equal(claim.statusCode, 200);
+      assert.equal(claim.json().claimed_by_name, "Demo user 1");
+      assert.equal(claim.json().responsible_by, secondId);
+      assert.equal(
+        (await action(secondCookies, task.id, "claim", 0)).statusCode,
+        409,
+      );
+      assert.equal(
+        (await action(secondCookies, task.id, "claim", 1)).statusCode,
+        409,
+      );
+      const takeoverSocket = await app.injectWS("/api/events", {
+        headers: { origin, cookie: `session=${firstCookies.session}` },
+      });
+      const takeoverNotification = once(takeoverSocket, "message");
+      const takeover = await action(secondCookies, task.id, "take-over", 1);
+      assert.equal(takeover.statusCode, 200, takeover.body);
+      assert.equal(takeover.json().claimed_by, secondId);
+      assert.equal(String((await takeoverNotification)[0]), "tasks-changed");
+      assert.equal(
+        (await action(firstCookies, task.id, "release", 2)).json().claimed_by,
+        null,
+      );
+      const reassign = await action(
+        secondCookies,
+        task.id,
+        "responsibility",
+        3,
+        { responsible_by: firstId },
+      );
+      assert.equal(reassign.statusCode, 200);
+      assert.equal(reassign.json().responsible_by, firstId);
+      assert.equal(
+        (await action(firstCookies, task.id, "claim", 4)).statusCode,
+        200,
+      );
+      const complete = await action(secondCookies, task.id, "complete", 5, {
+        completion_date: "2024-01-01",
+      });
+      assert.equal(complete.statusCode, 200);
+      assert.equal(complete.json().completed_by, secondId);
+      assert.equal(complete.json().claimed_by, null);
+      const current = async () => {
+        const rows = (
+          await app.inject({ url: "/api/tasks", cookies: firstCookies })
+        ).json() as {
+          id: number;
+          version: number;
+          series_id: string;
+          completed_at: string | null;
+          skipped_at: string | null;
+          responsible_by: number | null;
+          claimed_by: number | null;
+        }[];
+        const matches = rows.filter(
+          (row) =>
+            row.series_id === task.series_id &&
+            !row.completed_at &&
+            !row.skipped_at,
+        );
+        assert.equal(matches.length, 1);
+        return matches[0];
+      };
+      const successor = await current();
+      assert.equal(successor.responsible_by, firstId);
+      assert.equal(successor.claimed_by, null);
+      assert.equal(
+        (await action(secondCookies, task.id, "claim", 6)).statusCode,
+        409,
+      );
+      assert.equal(
+        (await action(secondCookies, successor.id, "claim", 0)).statusCode,
+        200,
+      );
+      assert.equal(
+        (await action(firstCookies, task.id, "undo", 6)).statusCode,
+        409,
+      );
+      assert.equal(
+        (
+          await action(firstCookies, task.id, "correct", 6, {
+            completion_date: "2024-01-02",
+          })
+        ).statusCode,
+        409,
+      );
+      assert.equal(
+        (await action(firstCookies, successor.id, "release", 1)).statusCode,
+        200,
+      );
+      assert.equal(
+        (
+          await action(secondCookies, successor.id, "responsibility", 2, {
+            responsible_by: null,
+          })
+        ).statusCode,
+        200,
+      );
+      assert.equal(
+        (await action(firstCookies, task.id, "undo", 6)).statusCode,
+        409,
+      );
+      assert.equal(
+        (await action(secondCookies, successor.id, "skip", 3)).statusCode,
+        200,
+      );
+      assert.equal((await current()).responsible_by, null);
+      assert.equal((await current()).claimed_by, null);
+      const newOccurrence = await current();
+      const race = await Promise.all([
+        action(firstCookies, newOccurrence.id, "claim", 0),
+        action(secondCookies, newOccurrence.id, "claim", 0),
+      ]);
+      assert.deepEqual(
+        race.map((response) => response.statusCode).sort(),
+        [200, 409],
+      );
+      assert.ok([firstId, secondId].includes((await current()).claimed_by));
+      const takeoverSocketClosed = once(takeoverSocket, "close");
+      takeoverSocket.terminate();
+      await takeoverSocketClosed;
+    } finally {
+      await app.close();
+    }
+  },
+);

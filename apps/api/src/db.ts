@@ -32,6 +32,8 @@ interface Schema {
     repeat_interval: number | null;
     scheduled_date: string | null;
     anchor_day: number | null;
+    responsible_by: number | null;
+    claimed_by: number | null;
   };
 }
 
@@ -145,6 +147,22 @@ export async function openDatabase(filename: string, backup?: BackupOptions) {
               await sql`create unique index one_outstanding_occurrence on tasks(series_id) where completed_at is null and skipped_at is null`.execute(
                 db,
               );
+            },
+          },
+          "003_task_coordination": {
+            async up(db) {
+              await db.schema
+                .alterTable("tasks")
+                .addColumn("responsible_by", "integer", (c) =>
+                  c.references("users.id"),
+                )
+                .execute();
+              await db.schema
+                .alterTable("tasks")
+                .addColumn("claimed_by", "integer", (c) =>
+                  c.references("users.id"),
+                )
+                .execute();
             },
           },
         };

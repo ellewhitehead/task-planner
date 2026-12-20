@@ -47,16 +47,20 @@ function App() {
   const [tasks, setTasks] = useState<Task[]>([]);
   const [name, setName] = useState("");
   const [date, setDate] = useState("");
+  const [responsible, setResponsible] = useState<number | null>(null);
   const [mode, setMode] = useState<Recurrence["mode"] | "">("");
   const [unit, setUnit] = useState<Recurrence["unit"]>("weeks");
   const [interval, setIntervalValue] = useState(1);
   const [users, setUsers] = useState<User[]>([]);
   const [editing, setEditing] = useState<{
     task: Task;
-    action: "complete" | "correct" | "reschedule";
+    action: "complete" | "correct" | "reschedule" | "responsibility";
   } | null>(null);
   const [actualDate, setActualDate] = useState("");
   const [actualPerson, setActualPerson] = useState(0);
+  const [editedResponsible, setEditedResponsible] = useState<number | null>(
+    null,
+  );
   const [today, setToday] = useState(localDate);
   const [busy, setBusy] = useState(false);
   const [revision, setRevision] = useState(0);
@@ -168,6 +172,7 @@ function App() {
         body: JSON.stringify({
           name: name.trim(),
           due_date: date || null,
+          responsible_by: responsible,
           ...(mode ? { recurrence: { mode, unit, interval } } : {}),
         }),
       });
@@ -175,6 +180,7 @@ function App() {
       setName("");
       setDate("");
       setMode("");
+      setResponsible(null);
     } catch (err) {
       setError(err instanceof Error ? err.message : "Could not add task.");
     } finally {
@@ -183,11 +189,21 @@ function App() {
   }
   async function changeTask(
     task: Task,
-    action: "complete" | "correct" | "reschedule" | "skip" | "undo",
+    action:
+      | "complete"
+      | "correct"
+      | "reschedule"
+      | "skip"
+      | "undo"
+      | "claim"
+      | "release"
+      | "take-over"
+      | "responsibility",
     details: {
       completion_date?: string;
       completed_by?: number;
       due_date?: string | null;
+      responsible_by?: number | null;
     } = {},
   ) {
     setBusy(true);
@@ -208,7 +224,10 @@ function App() {
       setBusy(false);
     }
   }
-  function edit(task: Task, action: "complete" | "correct" | "reschedule") {
+  function edit(
+    task: Task,
+    action: "complete" | "correct" | "reschedule" | "responsibility",
+  ) {
     setEditing({ task, action });
     setActualDate(
       action === "reschedule"
@@ -216,6 +235,7 @@ function App() {
         : (task.completion_date ?? today),
     );
     setActualPerson(task.completed_by ?? user!.id);
+    setEditedResponsible(task.responsible_by);
   }
   function saveEdit(event: FormEvent) {
     event.preventDefault();
@@ -225,7 +245,9 @@ function App() {
       editing.action,
       editing.action === "reschedule"
         ? { due_date: actualDate || null }
-        : { completion_date: actualDate, completed_by: actualPerson },
+        : editing.action === "responsibility"
+          ? { responsible_by: editedResponsible }
+          : { completion_date: actualDate, completed_by: actualPerson },
     );
   }
   async function logout() {
@@ -235,6 +257,8 @@ function App() {
       await api("/logout", { method: "POST" });
       setUser(null);
       setTasks([]);
+      setEditing(null);
+      setResponsible(null);
     } catch (err) {
       setError(err instanceof Error ? err.message : "Could not sign out.");
     } finally {
@@ -323,6 +347,24 @@ function App() {
                   />
                 </label>
                 <label>
+                  Default responsibility
+                  <select
+                    value={responsible ?? ""}
+                    onChange={(e) =>
+                      setResponsible(
+                        e.target.value ? Number(e.target.value) : null,
+                      )
+                    }
+                  >
+                    <option value="">Anyone</option>
+                    {users.map((person) => (
+                      <option key={person.id} value={person.id}>
+                        {person.name}
+                      </option>
+                    ))}
+                  </select>
+                </label>
+                <label>
                   Repeat
                   <select
                     value={mode}
@@ -377,26 +419,52 @@ function App() {
                     ? "Reschedule"
                     : editing.action === "correct"
                       ? "Correct completion"
-                      : "Complete"}{" "}
+                      : editing.action === "responsibility"
+                        ? "Change responsibility for"
+                        : "Complete"}{" "}
                   {editing.task.name}
                 </h2>
                 <form onSubmit={saveEdit}>
-                  <label>
-                    {editing.action === "reschedule"
-                      ? "New due date"
-                      : "Completion date"}
-                    <input
-                      type="date"
-                      required={
-                        editing.action !== "reschedule" ||
-                        !!editing.task.series_id
-                      }
-                      max={editing.action === "reschedule" ? undefined : today}
-                      value={actualDate}
-                      onChange={(e) => setActualDate(e.target.value)}
-                    />
-                  </label>
-                  {editing.action !== "reschedule" && (
+                  {editing.action === "responsibility" ? (
+                    <label>
+                      Default responsibility
+                      <select
+                        value={editedResponsible ?? ""}
+                        onChange={(e) =>
+                          setEditedResponsible(
+                            e.target.value ? Number(e.target.value) : null,
+                          )
+                        }
+                      >
+                        <option value="">Anyone</option>
+                        {users.map((person) => (
+                          <option key={person.id} value={person.id}>
+                            {person.name}
+                          </option>
+                        ))}
+                      </select>
+                    </label>
+                  ) : (
+                    <label>
+                      {editing.action === "reschedule"
+                        ? "New due date"
+                        : "Completion date"}
+                      <input
+                        type="date"
+                        required={
+                          editing.action !== "reschedule" ||
+                          !!editing.task.series_id
+                        }
+                        max={
+                          editing.action === "reschedule" ? undefined : today
+                        }
+                        value={actualDate}
+                        onChange={(e) => setActualDate(e.target.value)}
+                      />
+                    </label>
+                  )}
+                  {(editing.action === "complete" ||
+                    editing.action === "correct") && (
                     <label>
                       Completed by
                       <select
@@ -468,7 +536,56 @@ function App() {
                                     : "After completion"}
                                 </small>
                               )}
+                              {task.responsible_by_name && (
+                                <small>
+                                  Responsibility: {task.responsible_by_name}
+                                </small>
+                              )}
+                              {task.claimed_by_name && (
+                                <small>Claimed by {task.claimed_by_name}</small>
+                              )}
                               <div className="task-actions">
+                                {task.claimed_by === null ? (
+                                  <button
+                                    className="quiet"
+                                    disabled={busy}
+                                    onClick={() =>
+                                      void changeTask(task, "claim")
+                                    }
+                                  >
+                                    Claim
+                                  </button>
+                                ) : (
+                                  <>
+                                    {task.claimed_by !== user.id && (
+                                      <button
+                                        className="quiet"
+                                        disabled={busy}
+                                        onClick={() =>
+                                          void changeTask(task, "take-over")
+                                        }
+                                      >
+                                        Take over
+                                      </button>
+                                    )}
+                                    <button
+                                      className="quiet"
+                                      disabled={busy}
+                                      onClick={() =>
+                                        void changeTask(task, "release")
+                                      }
+                                    >
+                                      Release
+                                    </button>
+                                  </>
+                                )}
+                                <button
+                                  className="quiet"
+                                  disabled={busy}
+                                  onClick={() => edit(task, "responsibility")}
+                                >
+                                  Change responsibility
+                                </button>
                                 <button
                                   className="quiet"
                                   disabled={busy}

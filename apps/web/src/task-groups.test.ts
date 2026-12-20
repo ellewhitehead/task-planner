@@ -21,6 +21,10 @@ function task(
     skipped_at: null,
     completion_date: null,
     completed_by: null,
+    responsible_by: null,
+    responsible_by_name: null,
+    claimed_by: null,
+    claimed_by_name: null,
   };
 }
 

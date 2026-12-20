@@ -48,8 +48,34 @@ test("two browsers see task changes without refreshing", async ({
     ).toHaveCount(0);
     const name = `Shared test task ${Date.now()}`;
     await firstPage.getByLabel("Task name").fill(name);
+    await firstPage
+      .getByLabel("Default responsibility")
+      .selectOption({ label: "Demo user 1" });
     await firstPage.getByRole("button", { name: "Add task" }).click();
-    await secondPage.getByRole("button", { name: `Complete ${name}` }).click();
+    const firstTask = firstPage
+      .locator(".task-group")
+      .getByRole("listitem")
+      .filter({ hasText: name });
+    const secondTask = secondPage
+      .locator(".task-group")
+      .getByRole("listitem")
+      .filter({ hasText: name });
+    await expect(secondTask).toContainText("Responsibility: Demo user 1");
+    await firstTask.getByRole("button", { name: "Claim", exact: true }).click();
+    await expect(secondTask).toContainText("Claimed by Demo user 1");
+    await secondTask.getByRole("button", { name: "Take over" }).click();
+    await expect(firstTask).toContainText("Claimed by Demo user 2");
+    await firstTask
+      .getByRole("button", { name: "Release", exact: true })
+      .click();
+    await expect(
+      secondTask.getByRole("button", { name: "Claim", exact: true }),
+    ).toBeVisible();
+    await firstTask.getByRole("button", { name: "Claim", exact: true }).click();
+    await expect(secondTask).toContainText("Claimed by Demo user 1");
+    await secondPage
+      .getByRole("button", { name: `Complete ${name}`, exact: true })
+      .click();
     const completed = firstPage
       .locator(".completed")
       .getByRole("listitem")
