@@ -71,10 +71,17 @@ Use the explicit production files to exclude the automatic local override. Valid
 ```sh
 docker compose --env-file /path/to/host.env -f compose.yml -f compose.prod.yml config --quiet
 docker compose --env-file /path/to/host.env -f compose.yml -f compose.prod.yml pull
+```
+
+Immediately before replacing an existing production version, the deployment mechanism must invoke the pre-deployment backup trigger in the currently running API container. Generate a random UUID v4 for each deployment attempt and reuse that ID only when retrying the same immediate backup operation. The fresh snapshot is independent of the nightly backup. See [pre-deployment backup instructions](docs/backup-recovery.md#pre-deployment-backup) for the command and retry behaviour.
+
+After the backup succeeds, use the new version's matching immutable image and Compose configuration to replace the container. Initial deployment with no previous database can proceed directly.
+
+```sh
 docker compose --env-file /path/to/host.env -f compose.yml -f compose.prod.yml up -d --no-build
 ```
 
-The deployment mechanism must take a fresh consistent backup immediately before replacing a production version, use the matching immutable image and Compose configuration, check application health, and surface failures. The nightly backup trigger may reuse a snapshot from earlier on the same UTC date, so agree a fresh pre-deployment backup mechanism with the server administrator and technical stakeholder before deployment.
+The deployment mechanism must check application health and surface failures. Keep image and Compose revisions aligned for recovery.
 
 Configure the existing server scheduler to invoke the following command nightly in the application Compose project with an explicit timezone:
 

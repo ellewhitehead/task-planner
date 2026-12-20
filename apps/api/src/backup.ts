@@ -22,6 +22,7 @@ import { tmpdir } from "node:os";
 import { join, dirname, basename } from "node:path";
 import { Writable } from "node:stream";
 import { pipeline } from "node:stream/promises";
+import { type BackupRequest, isOperationId } from "./backup-request.js";
 
 const magic = Buffer.from("HHB1");
 const ivLength = 12;
@@ -107,14 +108,20 @@ export async function writeSnapshot(
   return target;
 }
 
-export async function dailyBackup(
+export async function runBackup(
   sqlite: Database.Database,
   options: BackupOptions,
+  request: BackupRequest,
 ): Promise<"created" | "already-created"> {
+  if (request.mode === "pre-deploy" && !isOperationId(request.operationId))
+    throw new Error("Invalid backup operation ID");
   const now = new Date();
   const deadline = performance.now() + timeoutMs;
   await mkdir(options.directory, { recursive: true, mode: 0o700 });
-  const name = `backup-${now.toISOString().slice(0, 10)}.enc`;
+  const name =
+    request.mode === "daily"
+      ? `backup-${now.toISOString().slice(0, 10)}.enc`
+      : `pre-deploy-${request.operationId.toLowerCase()}.enc`;
   const files = await readdir(options.directory);
   const outcome = files.includes(name) ? "already-created" : "created";
   if (outcome === "created") {
@@ -139,11 +146,12 @@ export async function dailyBackup(
   }
   for (const file of files) {
     remainingTime(deadline);
-    if (
-      file === name ||
-      !/^(backup-\d{4}-\d{2}-\d{2}|migration-\d+-[0-9a-f-]+)\.enc$/.test(file)
-    )
-      continue;
+    const managedSnapshot =
+      /^(backup-\d{4}-\d{2}-\d{2}|migration-\d+-[0-9a-f-]+)\.enc$/.test(file) ||
+      (file.startsWith("pre-deploy-") &&
+        file.endsWith(".enc") &&
+        isOperationId(file.slice("pre-deploy-".length, -4)));
+    if (file === name || !managedSnapshot) continue;
     const path = join(options.directory, file);
     if ((await stat(path)).mtimeMs < now.getTime() - retentionMs) {
       remainingTime(deadline);

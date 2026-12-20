@@ -4,7 +4,7 @@ import helmet from "@fastify/helmet";
 import websocket from "@fastify/websocket";
 import fastifyStatic from "@fastify/static";
 import { join } from "node:path";
-import { dailyBackup, type BackupOptions } from "./backup.js";
+import { runBackup, type BackupOptions } from "./backup.js";
 import { createJobApp } from "./jobs.js";
 import type { WebSocket } from "ws";
 import * as oidc from "openid-client";
@@ -80,7 +80,7 @@ export async function createApp(options: {
     options.jobs &&
     createJobApp({
       token: options.jobs.token,
-      backup: () => dailyBackup(sqlite, options.jobs!.backup),
+      backup: (request) => runBackup(sqlite, options.jobs!.backup, request),
       logging: options.environment !== "test",
     });
   if (jobs) {

@@ -16,6 +16,26 @@ Run the same command manually to request a backup. For local demonstration use `
 
 The API uses a two-minute deadline for the job, and the trigger times out after 130 seconds. Filesystem operations such as synchronising a file may need to finish after the deadline if storage is stalled. The API retains the single-flight lock until the operation and cleanup finish.
 
+## Pre-deployment backup
+
+The existing server's deployment mechanism must request a fresh consistent snapshot immediately before replacing a running production version (CD-3). The pre-deployment mode uses the same authenticated loopback job, deadline and single-flight lock as the nightly trigger. It produces a separate encrypted snapshot even when the daily backup already exists.
+
+On the Linux deployment server, generate a random UUID v4 once for the deployment attempt. Preserve the ID in the deployment mechanism's operation state so it remains available if the trigger needs retrying. Use the Compose configuration and project of the existing running version to invoke the trigger before replacing its container.
+
+```sh
+deployment_id="$(cat /proc/sys/kernel/random/uuid)"
+```
+
+Invoke this command with the saved ID for the initial request and any immediate retry.
+
+```sh
+docker compose --env-file /path/to/host.env -f compose.yml -f compose.prod.yml exec -T api node apps/api/src/run-backup.js --pre-deploy "$deployment_id"
+```
+
+The snapshot is stored as `/backups/pre-deploy-<uuid>.enc` with the UUID in lower case. A retry with the same UUID authenticates and reuses a completed snapshot without replacing it. If the snapshot is damaged, the trigger fails. Use the same ID for immediate retries of this backup operation (including after a lost response or an overlapping job). Generate a new ID when a deployment is delayed, abandoned or started afresh so the next attempt captures a fresh snapshot. The UUID is an opaque random identifier and must be distinct for each deployment attempt.
+
+Proceed with container replacement only after the trigger succeeds, using the matching image and Compose configuration of the new production version. The server owns the deployment sequence, its health check and reporting. The pre-deployment snapshots follow the same fourteen-day retention policy as daily and migration snapshots, and should be included in encrypted off-host copies.
+
 ## Restore
 
 Stop and remove the application container without removing named volumes before starting the one-off restore container. With the correct production configuration available, use the same API image to authenticate and decrypt an encrypted snapshot into a new SQLite file. For example:
@@ -27,9 +47,11 @@ docker compose --env-file /path/to/host.env -f compose.yml -f compose.prod.yml r
 
 Do not pass `-v` to `down`; the database and encrypted-backup volumes must remain. The restore command refuses to overwrite an existing file and does not publish a file unless authentication succeeds. Before replacing the database, inspect the recovered SQLite file with an integrity check, retain the original database and its sidecars as a rollback precaution, and verify that application startup and the task workflow work with the restored database. Use the existing server's approved maintenance procedure for switching files while the application is stopped.
 
+For a deployment rollback, use the recorded pre-deployment snapshot filename `/backups/pre-deploy-<uuid>.enc` in place of the daily backup source in the restore command.
+
 ## Production launch prerequisites
 
-- Agree a fresh backup mechanism with the server administrator and technical stakeholder before enabling deployment. CD-3 requires a consistent snapshot immediately before the production version is replaced. The daily trigger may reuse an earlier snapshot from the same UTC date and the migration snapshot only occurs when pending migrations are applied.
+- Configure and verify the server's deployment mechanism using the pre-deployment trigger before enabling production. Record the pre-deployment operation ID with each replacement so the correct snapshot can be selected for rollback.
 - Configure an encrypted-copy destination off-host and protect the recovery key independently of the host. A local encrypted snapshot alone does not meet the required recovery objective.
 - Connect backup/deployment success, failure and missed-run monitoring to the agreed external monitor.
 - Carry out and record a complete restore from the off-host copy before production launch, then repeat quarterly. The local automated test verifies encryption, authentication, SQLite integrity and recovered data, and is distinct from this operational exercise.

@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { randomBytes } from "node:crypto";
+import { randomBytes, randomUUID } from "node:crypto";
 import { spawnSync } from "node:child_process";
 import {
   mkdir,
@@ -26,6 +26,10 @@ const request = {
   url: "/internal/jobs/backup",
   headers,
 };
+const deploymentRequest = (operationId: string) => ({
+  ...request,
+  payload: { mode: "pre-deploy", operationId },
+});
 
 test("job listener authenticates, rejects overlaps and reports completion and failure", async () => {
   let release!: () => void;
@@ -48,6 +52,43 @@ test("job listener authenticates, rejects overlaps and reports completion and fa
       (await app.inject({ ...request, headers: {} })).statusCode,
       401,
     );
+    const deployment = deploymentRequest(randomUUID());
+    assert.equal(
+      (await app.inject({ ...deployment, headers: {} })).statusCode,
+      401,
+    );
+    for (const payload of [
+      {},
+      { mode: "other" },
+      { mode: "pre-deploy" },
+      { mode: "daily", operationId: randomUUID() },
+      { mode: "pre-deploy", operationId: "../synthetic" },
+      { mode: "pre-deploy", operationId: 123 },
+      {
+        mode: "pre-deploy",
+        operationId: "00000000-0000-0000-0000-000000000000",
+      },
+      { mode: "pre-deploy", operationId: randomUUID(), extra: true },
+    ]) {
+      assert.equal((await app.inject({ ...request, payload })).statusCode, 400);
+    }
+    assert.equal(
+      (await app.inject({ ...request, url: request.url + "?mode=pre-deploy" }))
+        .statusCode,
+      400,
+    );
+    for (const [contentType, payload] of [
+      ["application/json", "null"],
+      ["text/plain", JSON.stringify(deployment.payload)],
+    ]) {
+      const invalid = await app.inject({
+        ...request,
+        headers: { ...headers, "content-type": contentType },
+        payload,
+      });
+      assert.equal(invalid.statusCode, 400);
+    }
+    assert.equal(calls, 0);
     assert.equal(
       (
         await app.inject({
@@ -72,12 +113,122 @@ test("job listener authenticates, rejects overlaps and reports completion and fa
       }, 5);
     });
     assert.equal((await app.inject(request)).statusCode, 409);
+    assert.equal((await app.inject(deployment)).statusCode, 409);
     release();
     assert.equal((await ongoing).json().outcome, "created");
     assert.equal((await app.inject(request)).statusCode, 500);
   } finally {
     release();
     await app.close();
+  }
+});
+
+test("pre-deployment backup captures fresh task data once per operation and shares retention", async () => {
+  const folder = await mkdtemp(join(tmpdir(), "household-pre-deploy-test-"));
+  const directory = join(folder, "backups");
+  const key = randomBytes(32);
+  const options = {
+    database: join(folder, "source.sqlite"),
+    origin,
+    environment: "test",
+    testOidc: true,
+    jobs: { token, backup: { key, directory } },
+  };
+  let app = await createApp(options);
+  try {
+    let jobs = app.jobs!;
+    const daily = await jobs.inject(request);
+    assert.equal(daily.statusCode, 200);
+    assert.equal(daily.json().outcome, "created");
+
+    const login = await app.inject("/auth/login");
+    const issuer = new URL(String(login.headers.location));
+    issuer.searchParams.set("account", "first");
+    const authorization = await app.inject(issuer.pathname + issuer.search);
+    const callback = new URL(String(authorization.headers.location));
+    const session = await app.inject({
+      url: callback.pathname + callback.search,
+      cookies: {
+        login_attempt: login.cookies.find(
+          (cookie) => cookie.name === "login_attempt",
+        )!.value,
+      },
+    });
+    const cookies = {
+      session: session.cookies.find((cookie) => cookie.name === "session")!
+        .value,
+    };
+    const addTask = async (name: string) => {
+      const result = await app.inject({
+        method: "POST",
+        url: "/api/tasks",
+        cookies,
+        headers: { origin },
+        payload: { name },
+      });
+      assert.equal(result.statusCode, 201, result.body);
+    };
+
+    const expiredName = `pre-deploy-${randomUUID()}.enc`;
+    const expired = join(directory, expiredName);
+    await writeFile(expired, "expired synthetic snapshot");
+    await utimes(expired, new Date(2000, 0, 1), new Date(2000, 0, 1));
+    await addTask("First synthetic task");
+    const first = randomUUID();
+    const firstRequest = deploymentRequest(first);
+    const firstResult = await jobs.inject(firstRequest);
+    assert.equal(firstResult.statusCode, 200);
+    assert.equal(firstResult.json().outcome, "created");
+    const firstFile = join(directory, `pre-deploy-${first}.enc`);
+    const firstSnapshot = await readFile(firstFile);
+    assert.equal((await readdir(directory)).includes(expiredName), false);
+
+    await addTask("Second synthetic task");
+    await app.close();
+    app = await createApp(options);
+    jobs = app.jobs!;
+    const retry = await jobs.inject(deploymentRequest(first.toUpperCase()));
+    assert.equal(retry.statusCode, 200);
+    assert.equal(retry.json().outcome, "already-created");
+    assert.deepEqual(await readFile(firstFile), firstSnapshot);
+
+    const second = randomUUID();
+    const secondResult = await jobs.inject(deploymentRequest(second));
+    assert.equal(secondResult.statusCode, 200);
+    assert.equal(secondResult.json().outcome, "created");
+    const files = await readdir(directory);
+    assert.equal(files.filter((name) => name.startsWith("backup-")).length, 1);
+    assert.equal(
+      files.filter((name) => name.startsWith("pre-deploy-")).length,
+      2,
+    );
+    for (const [id, expected] of [
+      [first, ["First synthetic task"]],
+      [second, ["First synthetic task", "Second synthetic task"]],
+    ] as const) {
+      const restoredPath = join(folder, `restored-${id}.sqlite`);
+      await decryptSnapshot(
+        join(directory, `pre-deploy-${id}.enc`),
+        restoredPath,
+        key,
+      );
+      const restored = new Database(restoredPath, { readonly: true });
+      try {
+        assert.deepEqual(
+          restored.prepare("SELECT name FROM tasks ORDER BY id").pluck().all(),
+          expected,
+        );
+      } finally {
+        restored.close();
+      }
+    }
+    firstSnapshot[firstSnapshot.length - 1] ^= 1;
+    await writeFile(firstFile, firstSnapshot);
+    assert.equal((await jobs.inject(firstRequest)).statusCode, 500);
+    assert.deepEqual(await readFile(firstFile), firstSnapshot);
+  } finally {
+    await app.close();
+    await rm(folder, { recursive: true, force: true });
   }
 });
 
@@ -268,7 +419,49 @@ test("real Google mode refuses the fixed synthetic backup credentials before sta
 });
 
 test("one-shot trigger uses container loopback and an environment token, and fails on HTTP errors", () => {
-  for (const status of [200, 409, 500]) {
+  const id = randomUUID();
+  for (const { args, status, valid, schedulerToken } of [
+    { args: [], status: 200, valid: true, schedulerToken: token },
+    { args: [], status: 409, valid: true, schedulerToken: token },
+    { args: [], status: 500, valid: true, schedulerToken: token },
+    {
+      args: ["--pre-deploy", id],
+      status: 200,
+      valid: true,
+      schedulerToken: token,
+    },
+    {
+      args: ["--pre-deploy", id],
+      status: 409,
+      valid: true,
+      schedulerToken: token,
+    },
+    {
+      args: ["--pre-deploy"],
+      status: 200,
+      valid: false,
+      schedulerToken: token,
+    },
+    {
+      args: ["--pre-deploy", "../synthetic"],
+      status: 200,
+      valid: false,
+      schedulerToken: token,
+    },
+    {
+      args: ["--pre-deploy", id, "extra"],
+      status: 200,
+      valid: false,
+      schedulerToken: token,
+    },
+    { args: ["--unknown"], status: 200, valid: false, schedulerToken: token },
+    {
+      args: ["--pre-deploy", id],
+      status: 200,
+      valid: false,
+      schedulerToken: "",
+    },
+  ]) {
     const child = spawnSync(
       process.execPath,
       [
@@ -277,11 +470,20 @@ test("one-shot trigger uses container loopback and an environment token, and fai
         "--input-type=module",
         "-e",
         `import assert from "node:assert/strict";
+        const args = JSON.parse(process.env.TEST_ARGS);
+        process.argv = [process.execPath, "run-backup.js", ...args];
         globalThis.fetch = async (url, options) => {
+          console.log("mock fetch called");
           assert.equal(url, "http://127.0.0.1:3001/internal/jobs/backup");
           assert.equal(options.method, "POST");
           assert.equal(options.headers.authorization, "Bearer " + process.env.SCHEDULER_TOKEN);
           assert.ok(options.signal instanceof AbortSignal);
+          if (args.length) {
+            assert.equal(options.headers["content-type"], "application/json");
+            assert.deepEqual(JSON.parse(options.body), { mode: "pre-deploy", operationId: args[1] });
+          } else {
+            assert.equal(options.body, undefined);
+          }
           return new Response("", { status: Number(process.env.TEST_HTTP_STATUS) });
         };
         await import("./apps/api/src/run-backup.ts");`,
@@ -289,15 +491,18 @@ test("one-shot trigger uses container loopback and an environment token, and fai
       {
         env: {
           ...process.env,
-          SCHEDULER_TOKEN: token,
+          SCHEDULER_TOKEN: schedulerToken,
           TEST_HTTP_STATUS: String(status),
+          TEST_ARGS: JSON.stringify(args),
         },
         encoding: "utf8",
       },
     );
-    assert.equal(child.status, status === 200 ? 0 : 1);
+    assert.equal(child.status, valid && status === 200 ? 0 : 1);
+    assert.equal(child.stdout.includes("mock fetch called"), valid);
     assert.equal((child.stdout + child.stderr).includes(token), false);
-    if (status !== 200)
+    assert.equal((child.stdout + child.stderr).includes(id), false);
+    if (valid && status !== 200)
       assert.match(child.stderr, new RegExp(`HTTP ${status}`));
   }
 });
