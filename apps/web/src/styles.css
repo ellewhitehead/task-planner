@@ -265,9 +265,6 @@ a:focus-visible {
   }
 }
 
-.edit-panel {
-  margin-top: 24px;
-}
 .task-actions {
   display: flex;
   flex-wrap: wrap;
@@ -301,4 +298,115 @@ a:focus-visible {
 }
 .hidden-suggestions {
   margin-top: 20px;
+}
+
+.view-heading {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+.view-heading p {
+  margin-bottom: 0;
+}
+.view-actions {
+  display: flex;
+  gap: 6px;
+  align-items: center;
+}
+.view-actions .primary {
+  width: auto;
+  white-space: nowrap;
+}
+.heading h1:focus {
+  outline: none;
+}
+.heading > p {
+  margin: 8px 0 0;
+}
+.compact-task-list {
+  overflow: visible;
+}
+.compact-task-list li {
+  gap: 10px;
+  padding: 12px 14px;
+}
+.task-info {
+  flex: 1;
+  min-width: 0;
+}
+.task-info strong {
+  display: block;
+}
+.task-info .task-status {
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  line-height: 1.35;
+}
+.task-options {
+  position: relative;
+  flex: none;
+}
+.options-trigger {
+  display: grid;
+  place-items: center;
+  border: 0;
+  background: transparent;
+  color: #315f44;
+  border-radius: 8px;
+  width: 44px;
+  height: 44px;
+  font-weight: 700;
+  font-size: 1.6rem;
+  line-height: 1;
+}
+.options-trigger:hover,
+.options-trigger[aria-expanded="true"] {
+  background: #e4ede1;
+}
+.options-panel {
+  position: absolute;
+  z-index: 5;
+  top: calc(100% + 4px);
+  right: 0;
+  width: min(224px, calc(100vw - 48px));
+  padding: 5px;
+  background: white;
+  border: 1px solid #cbd8cc;
+  border-radius: 10px;
+  box-shadow: 0 5px 18px #233b2528;
+}
+.option-action {
+  display: block;
+  width: 100%;
+  padding: 9px 12px;
+  min-height: 44px;
+  border: 0;
+  background: transparent;
+  color: #315f44;
+  text-align: left;
+  border-radius: 5px;
+}
+.option-action:hover,
+.option-action:focus-visible {
+  background: #eef3eb;
+}
+.edit-dialog {
+  color: #24372f;
+  width: min(520px, calc(100vw - 32px));
+  max-height: calc(100dvh - 32px);
+  overflow-y: auto;
+}
+.edit-dialog::backdrop {
+  background: #24372f65;
+}
+.edit-dialog h2 {
+  overflow-wrap: anywhere;
+}
+@media (max-width: 480px) {
+  .view-actions {
+    margin-left: auto;
+  }
 }
