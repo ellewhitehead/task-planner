@@ -26,6 +26,7 @@ Both users have equal access to a shared dataset. The application supports one-o
 - First local increment accepted in a browser. Creating tasks with and without due dates and completing tasks worked; the task workflow felt intuitive and the colour palette was well received.
 - Shared access accepted in a two-session local browser demonstration. A task created in one session appeared automatically in the other, and completion was reflected across both sessions without a page refresh. WebSockets are the agreed update mechanism.
 - Everyday task completion takes priority on the signed-in landing page. Add task opens a separate creation view containing suggestions. Task rows retain a stable layout and place secondary actions in an options menu. The full history has its own view, with completed tasks from the current local calendar day shown below outstanding tasks.
+- The signed-in screen uses a single compact header for Tasks, History, Add task and the account menu, with the outstanding list immediately below it. The account menu contains the user’s display name and sign-out action.
 - Planned dates are deferred until everyday use demonstrates a need for planning separately from due dates. Due dates remain optional.
 
 Success means sustained voluntary use, fewer forgotten tasks, easier coordination and minimal administration. See `TECHNICAL_SPEC.md` for engineering and launch requirements.

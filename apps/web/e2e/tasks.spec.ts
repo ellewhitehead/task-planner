@@ -5,18 +5,83 @@ test("sign in, add and complete a task in a narrow browser", async ({
   await page.goto("/");
   await page.getByRole("link", { name: "Sign in" }).click();
   await page.getByRole("link", { name: "Demo user 1" }).click();
+  const nav = page.getByRole("navigation", { name: "Main navigation" });
+  await expect(nav).toBeVisible();
+  await expect(page.getByText("Reconnecting to shared tasks…")).toHaveCount(0);
+  await expect(
+    page.getByText("Updating household members and suggestions…"),
+  ).toHaveCount(0);
+  const outstanding = page.getByRole("heading", {
+    name: "Outstanding",
+    exact: true,
+  });
+  const account = page.getByRole("button", { name: "Account", exact: true });
+  await expect(outstanding).toBeVisible();
+  await expect(
+    nav.getByRole("button", { name: "Tasks", exact: true }),
+  ).toHaveAttribute("aria-current", "page");
   await expect(
     page.getByRole("heading", { name: "Tasks", exact: true }),
-  ).toBeVisible();
+  ).toHaveCount(0);
+  await expect(page.getByText(/Signed in as/)).toHaveCount(0);
+  await expect(page.locator("header")).not.toContainText("Demo user 1");
   await expect(
-    page.getByRole("heading", { name: "Outstanding" }),
-  ).toBeVisible();
+    page.getByRole("button", { name: "Sign out", exact: true }),
+  ).toHaveCount(0);
+
+  for (const width of [360, 1280, 360]) {
+    await page.setViewportSize({ width, height: 800 });
+    const header = (await page.locator("header").boundingBox())!;
+    expect(header.height).toBeLessThanOrEqual(64);
+    const controls = await page.locator("header button").all();
+    expect(controls).toHaveLength(4);
+    const centres = await Promise.all(
+      controls.map(async (button) => {
+        const box = (await button.boundingBox())!;
+        expect(box.x).toBeGreaterThanOrEqual(0);
+        expect(box.x + box.width).toBeLessThanOrEqual(width);
+        return box.y + box.height / 2;
+      }),
+    );
+    expect(Math.max(...centres) - Math.min(...centres)).toBeLessThanOrEqual(1);
+    expect(
+      (await outstanding.boundingBox())!.y - (header.y + header.height),
+    ).toBeLessThanOrEqual(20);
+    expect(
+      await page.evaluate(() => document.documentElement.scrollWidth),
+    ).toBeLessThanOrEqual(width);
+  }
+
+  await account.focus();
+  await account.press("Enter");
+  const accountMenu = page.getByRole("group", { name: "Signed-in account" });
+  await expect(accountMenu).toContainText("Demo user 1");
+  await page.keyboard.press("Tab");
+  await expect(
+    accountMenu.getByRole("button", { name: "Sign out" }),
+  ).toBeFocused();
+  await page.keyboard.press("Escape");
+  await expect(account).toBeFocused();
+  await expect(accountMenu).toHaveCount(0);
+  await account.click();
+  await outstanding.click();
+  await expect(accountMenu).toHaveCount(0);
   await expect(page.getByLabel("Task name")).toHaveCount(0);
   await expect(page.getByText("Suggested tasks", { exact: true })).toHaveCount(
     0,
   );
   await page.getByRole("button", { name: "Add task", exact: true }).click();
   await expect(page.getByLabel("Task name")).toBeFocused();
+  await expect(
+    nav.getByRole("button", { name: "Add task", exact: true }),
+  ).toHaveAttribute("aria-current", "page");
+  await expect(
+    page.getByRole("button", { name: "Add task", exact: true }),
+  ).toHaveCount(1);
+  await expect(
+    page.getByRole("button", { name: "Create task", exact: true }),
+  ).toBeVisible();
+
   await page.getByLabel("Task name").fill("Cancelled draft");
   await page.getByRole("button", { name: "Cancel", exact: true }).click();
   await expect(
@@ -26,9 +91,9 @@ test("sign in, add and complete a task in a narrow browser", async ({
   await page.getByRole("button", { name: "Add task", exact: true }).click();
   await expect(page.getByLabel("Task name")).toHaveValue("");
   await page.getByLabel("Task name").fill(name);
-  await page.getByRole("button", { name: "Add task", exact: true }).click();
+  await page.getByRole("button", { name: "Create task", exact: true }).click();
   await expect(
-    page.getByRole("heading", { name: "Tasks", exact: true }),
+    page.getByRole("heading", { name: "Outstanding", exact: true }),
   ).toBeVisible();
   const row = page
     .locator(".task-group")
@@ -57,7 +122,7 @@ test("sign in, add and complete a task in a narrow browser", async ({
   await expect(options).toBeFocused();
   await expect(options).toHaveAttribute("aria-expanded", "false");
   await options.click();
-  await page.getByRole("heading", { name: "Tasks", exact: true }).click();
+  await page.getByRole("heading", { name: "Outstanding", exact: true }).click();
   await expect(options).toHaveAttribute("aria-expanded", "false");
   await options.click();
   await row.getByRole("button", { name: "Claim", exact: true }).click();
@@ -79,7 +144,7 @@ test("sign in, add and complete a task in a narrow browser", async ({
   await complete.focus();
   await complete.click();
   await expect(
-    page.getByRole("heading", { name: "Tasks", exact: true }),
+    page.getByRole("heading", { name: "Outstanding", exact: true }),
   ).toBeFocused();
   await expect(
     page.getByRole("heading", { name: "Completed today" }),
@@ -113,12 +178,15 @@ test("sign in, add and complete a task in a narrow browser", async ({
   await dialog.getByRole("button", { name: "Save", exact: true }).click();
   await expect(dialog).toHaveCount(0);
   await expect(
-    page.getByRole("heading", { name: "Tasks", exact: true }),
+    page.getByRole("heading", { name: "Outstanding", exact: true }),
   ).toBeFocused();
   await expect(completedToday).toHaveCount(0);
   await page.getByRole("button", { name: "History", exact: true }).click();
   await expect(
-    page.getByRole("heading", { name: "History", exact: true }),
+    nav.getByRole("button", { name: "History", exact: true }),
+  ).toHaveAttribute("aria-current", "page");
+  await expect(
+    page.getByRole("heading", { name: "Completed and skipped", exact: true }),
   ).toBeVisible();
   const historical = page
     .locator(".completed")
@@ -129,13 +197,21 @@ test("sign in, add and complete a task in a narrow browser", async ({
   await historical.getByRole("button", { name: "Undo", exact: true }).click();
   await expect(historical).toHaveCount(0);
   await expect(
-    page.getByRole("heading", { name: "History", exact: true }),
+    page.getByRole("heading", { name: "Completed and skipped", exact: true }),
   ).toBeFocused();
-  await page.getByRole("button", { name: "Back to tasks" }).click();
+  await page.getByRole("button", { name: "Tasks", exact: true }).click();
   await expect(row).toBeVisible();
   expect(
     await page.evaluate(() => document.documentElement.scrollWidth),
   ).toBeLessThanOrEqual(360);
+  await account.click();
+  await accountMenu
+    .getByRole("button", { name: "Sign out", exact: true })
+    .click();
+  await expect(page.getByRole("link", { name: "Sign in" })).toBeVisible();
+  await expect(nav).toHaveCount(0);
+  await page.reload();
+  await expect(page.getByRole("link", { name: "Sign in" })).toBeVisible();
 });
 
 test("two browsers see task changes without refreshing", async ({
@@ -153,9 +229,11 @@ test("two browsers see task changes without refreshing", async ({
     await secondPage.goto("/");
     await secondPage.getByRole("link", { name: "Sign in" }).click();
     await secondPage.getByRole("link", { name: "Demo user 2" }).click();
-    await expect(firstPage.getByText("Signed in as Demo user 1")).toBeVisible();
     await expect(
-      secondPage.getByText("Signed in as Demo user 2"),
+      firstPage.getByRole("navigation", { name: "Main navigation" }),
+    ).toBeVisible();
+    await expect(
+      secondPage.getByRole("navigation", { name: "Main navigation" }),
     ).toBeVisible();
     await expect(
       firstPage.getByText("Reconnecting to shared tasks…"),
@@ -171,7 +249,9 @@ test("two browsers see task changes without refreshing", async ({
     await firstPage
       .getByLabel("Default responsibility")
       .selectOption({ label: "Demo user 1" });
-    await firstPage.getByRole("button", { name: "Add task" }).click();
+    await firstPage
+      .getByRole("button", { name: "Create task", exact: true })
+      .click();
     const firstTask = firstPage
       .locator(".task-group")
       .getByRole("listitem")
@@ -237,7 +317,7 @@ test("create a recurring task, complete it and see the next occurrence and histo
   await page
     .getByRole("combobox", { name: "Period", exact: true })
     .selectOption("months");
-  await page.getByRole("button", { name: "Add task" }).click();
+  await page.getByRole("button", { name: "Create task", exact: true }).click();
   await page
     .getByRole("button", { name: `Complete ${name}`, exact: true })
     .click();
@@ -292,7 +372,7 @@ test("configure and use suggestions without creating tasks automatically", async
   await expect(
     page.getByRole("combobox", { name: "Repeat", exact: true }),
   ).toHaveValue("fixed");
-  await page.getByRole("button", { name: "Back to tasks" }).click();
+  await page.getByRole("button", { name: "Tasks", exact: true }).click();
   await expect(
     page.locator(".task-group").getByText(name, { exact: true }),
   ).toHaveCount(0);
@@ -302,7 +382,7 @@ test("configure and use suggestions without creating tasks automatically", async
   await page
     .getByRole("textbox", { name: "Due date", exact: true })
     .fill("2024-01-31");
-  await page.getByRole("button", { name: "Add task", exact: true }).click();
+  await page.getByRole("button", { name: "Create task", exact: true }).click();
   await expect(
     page.locator(".task-group").getByText(name, { exact: true }),
   ).toBeVisible();
@@ -325,7 +405,7 @@ test("configure and use suggestions without creating tasks automatically", async
       .locator(".suggestion-list")
       .getByText(name + " revised", { exact: true }),
   ).toBeVisible();
-  await page.getByRole("button", { name: "Back to tasks" }).click();
+  await page.getByRole("button", { name: "Tasks", exact: true }).click();
   await expect(
     page.locator(".task-group").getByText(name, { exact: true }),
   ).toBeVisible();
@@ -347,7 +427,9 @@ test("shared tasks refresh independently when optional household data is unavail
       await page.goto("/");
       await page.getByRole("link", { name: "Sign in" }).click();
       await page.getByRole("link", { name: account }).click();
-      await expect(page.getByText(`Signed in as ${account}`)).toBeVisible();
+      await expect(
+        page.getByRole("navigation", { name: "Main navigation" }),
+      ).toBeVisible();
     }
     await firstPage
       .getByRole("button", { name: "Add task", exact: true })
@@ -365,7 +447,7 @@ test("shared tasks refresh independently when optional household data is unavail
     await expect(
       firstPage.getByText("Reconnecting to shared tasks…"),
     ).toHaveCount(0);
-    await firstPage.getByRole("button", { name: "Back to tasks" }).click();
+    await firstPage.getByRole("button", { name: "Tasks", exact: true }).click();
     await firstPage.route("**/api/suggestions", (route) =>
       route.fulfill({ status: 503, body: "Unavailable" }),
     );
@@ -378,7 +460,7 @@ test("shared tasks refresh independently when optional household data is unavail
       .click();
     await secondPage.getByLabel("Task name").fill(name);
     await secondPage
-      .getByRole("button", { name: "Add task", exact: true })
+      .getByRole("button", { name: "Create task", exact: true })
       .click();
     await expect(
       firstPage.locator(".task-group").getByText(name, { exact: true }),

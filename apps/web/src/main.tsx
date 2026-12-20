@@ -3,7 +3,7 @@ import { createRoot } from "react-dom/client";
 import type { components } from "../../../packages/shared/src/api";
 import { groupOutstandingTasks, localDate } from "./task-groups";
 import { SuggestionLibrary, suggestionRecurrence } from "./suggestion-library";
-import { TaskOptions } from "./task-options";
+import { AccountOptions, TaskOptions } from "./task-options";
 import "./styles.css";
 
 type User = components["schemas"]["User"];
@@ -52,9 +52,8 @@ function App() {
   const [suggestions, setSuggestions] = useState<Suggestion[]>([]);
   const taskNameInput = useRef<HTMLInputElement>(null);
   const addButton = useRef<HTMLButtonElement>(null);
-  const historyButton = useRef<HTMLButtonElement>(null);
   const heading = useRef<HTMLHeadingElement>(null);
-  const returnFocus = useRef<"add" | "history" | null>(null);
+  const returnFocus = useRef(false);
   const editDialog = useRef<HTMLDialogElement>(null);
   const editReturnFocus = useRef<HTMLElement | null>(null);
   const directReturnFocus = useRef<HTMLElement | null>(null);
@@ -94,14 +93,10 @@ function App() {
   );
   useEffect(() => {
     if (view === "add") taskNameInput.current?.focus();
-    else if (view === "history") heading.current?.focus();
     else if (returnFocus.current) {
-      (returnFocus.current === "add"
-        ? addButton
-        : historyButton
-      ).current?.focus();
-      returnFocus.current = null;
-    }
+      addButton.current?.focus();
+      returnFocus.current = false;
+    } else heading.current?.focus();
   }, [view]);
   useEffect(() => {
     if (editing && editDialog.current && !editDialog.current.open)
@@ -224,16 +219,27 @@ function App() {
       for (const retry of Object.values(retries)) clearTimeout(retry);
     };
   }, [user, loading, busy, revision]);
-  function leaveAddView() {
+  function resetDraft() {
     setName("");
     setDate("");
     setMode("");
     setUnit("weeks");
     setIntervalValue(1);
     setResponsible(null);
+  }
+  function navigate(next: typeof view) {
+    if (next === view) {
+      if (adding) taskNameInput.current?.focus();
+      else heading.current?.focus();
+      return;
+    }
+    if (adding) resetDraft();
     setError("");
-    returnFocus.current = "add";
-    setView("tasks");
+    setView(next);
+  }
+  function leaveAddView() {
+    returnFocus.current = true;
+    navigate("tasks");
   }
   async function addTask(event: FormEvent) {
     event.preventDefault();
@@ -432,7 +438,7 @@ function App() {
       setEditing(null);
       setSuggestions([]);
       setView("tasks");
-      setResponsible(null);
+      resetDraft();
     } catch (err) {
       setError(err instanceof Error ? err.message : "Could not sign out.");
     } finally {
@@ -461,24 +467,55 @@ function App() {
     <>
       <header>
         <div className="header-inner">
-          <span className="brand">
-            <span className="brand-icon" aria-hidden="true">
-              ⌂
-            </span>{" "}
-            Household
-          </span>
-          {user && (
-            <button
-              className="quiet"
-              disabled={busy}
-              onClick={() => void logout()}
-            >
-              Sign out
-            </button>
+          {user && !loading ? (
+            <>
+              <nav className="main-nav" aria-label="Main navigation">
+                <button
+                  className="nav-item"
+                  aria-current={view === "tasks" ? "page" : undefined}
+                  disabled={busy}
+                  onClick={() => navigate("tasks")}
+                >
+                  <span className="nav-home-icon" aria-hidden="true">
+                    ⌂
+                  </span>
+                  Tasks
+                </button>
+                <button
+                  className="nav-item"
+                  aria-current={view === "history" ? "page" : undefined}
+                  disabled={busy}
+                  onClick={() => navigate("history")}
+                >
+                  History
+                </button>
+                <button
+                  ref={addButton}
+                  className="nav-item nav-add"
+                  aria-current={view === "add" ? "page" : undefined}
+                  disabled={busy}
+                  onClick={() => navigate("add")}
+                >
+                  Add task
+                </button>
+              </nav>
+              <AccountOptions
+                name={user.name}
+                busy={busy}
+                onSignOut={() => void logout()}
+              />
+            </>
+          ) : (
+            <span className="brand">
+              <span className="brand-icon" aria-hidden="true">
+                ⌂
+              </span>{" "}
+              Household
+            </span>
           )}
         </div>
       </header>
-      <main>
+      <main className={user && !loading ? "signed-in-main" : undefined}>
         {error && !editing && (
           <p className="error" role="alert">
             {error}
@@ -496,70 +533,19 @@ function App() {
           </section>
         ) : (
           <>
-            <div className="heading">
-              <div className="view-heading">
-                <div>
-                  <h1 ref={heading} tabIndex={-1}>
-                    {adding
-                      ? "Add a task"
-                      : view === "history"
-                        ? "History"
-                        : "Tasks"}
-                  </h1>
-                  <p>Signed in as {user.name}</p>
-                </div>
-                {view === "tasks" ? (
-                  <div className="view-actions">
-                    <button
-                      ref={historyButton}
-                      className="quiet"
-                      disabled={busy}
-                      onClick={() => {
-                        setError("");
-                        setView("history");
-                      }}
-                    >
-                      History
-                    </button>
-                    <button
-                      ref={addButton}
-                      className="primary"
-                      disabled={busy}
-                      onClick={() => {
-                        setError("");
-                        setView("add");
-                      }}
-                    >
-                      Add task
-                    </button>
-                  </div>
-                ) : (
-                  <button
-                    className="quiet"
-                    disabled={busy}
-                    onClick={
-                      adding
-                        ? leaveAddView
-                        : () => {
-                            returnFocus.current = "history";
-                            setError("");
-                            setView("tasks");
-                          }
-                    }
-                  >
-                    Back to tasks
-                  </button>
-                )}
-              </div>
-              {(!connected || syncErrors.tasks) && (
-                <p role="status">Reconnecting to shared tasks…</p>
-              )}
-              {(syncErrors.users || syncErrors.suggestions) && (
-                <p role="status">Updating household members and suggestions…</p>
-              )}
-            </div>
+            {(!connected || syncErrors.tasks) && (
+              <p className="sync-status" role="status">
+                Reconnecting to shared tasks…
+              </p>
+            )}
+            {(syncErrors.users || syncErrors.suggestions) && (
+              <p className="sync-status" role="status">
+                Updating household members and suggestions…
+              </p>
+            )}
             {adding ? (
               <>
+                <h1 className="visually-hidden">Add a task</h1>
                 <section className="panel" aria-label="Add task form">
                   <form onSubmit={addTask}>
                     <label>
@@ -649,7 +635,7 @@ function App() {
                       disabled={busy || !name.trim()}
                       type="submit"
                     >
-                      Add task
+                      Create task
                     </button>
                     <button
                       type="button"
@@ -673,7 +659,9 @@ function App() {
                 {view === "tasks" && (
                   <section className="task-section">
                     <div className="section-heading">
-                      <h2>Outstanding</h2>
+                      <h1 ref={heading} tabIndex={-1}>
+                        Outstanding
+                      </h1>
                       <span className="count">{outstandingCount}</span>
                     </div>
                     {outstandingCount ? (
@@ -685,7 +673,7 @@ function App() {
                             key={group.id}
                             aria-labelledby={`group-${group.id}`}
                           >
-                            <h3 id={`group-${group.id}`}>{group.title}</h3>
+                            <h2 id={`group-${group.id}`}>{group.title}</h2>
                             <ul className="task-list compact-task-list">
                               {group.tasks.map((task) => (
                                 <li key={task.id}>
@@ -807,11 +795,13 @@ function App() {
                 {(view === "history" || visibleHistory.length > 0) && (
                   <section className="task-section history-section">
                     <div className="section-heading">
-                      <h2>
-                        {view === "history"
-                          ? "Completed and skipped"
-                          : "Completed today"}
-                      </h2>
+                      {view === "history" ? (
+                        <h1 ref={heading} tabIndex={-1}>
+                          Completed and skipped
+                        </h1>
+                      ) : (
+                        <h2>Completed today</h2>
+                      )}
                       <span className="count">{visibleHistory.length}</span>
                     </div>
                     {visibleHistory.length === 0 ? (

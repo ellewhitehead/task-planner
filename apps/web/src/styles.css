@@ -18,10 +18,12 @@ header {
 .header-inner {
   max-width: 760px;
   margin: auto;
-  padding: 16px 24px;
+  padding: 8px 24px;
+  min-height: 60px;
   display: flex;
   align-items: center;
   justify-content: space-between;
+  gap: 8px;
 }
 .brand {
   display: flex;
@@ -60,9 +62,6 @@ p {
   line-height: 1.5;
   color: #4b5c52;
   margin: 8px 0 24px;
-}
-.heading {
-  margin-bottom: 28px;
 }
 .panel {
   background: white;
@@ -161,17 +160,17 @@ a:focus-visible {
 .task-group {
   margin-top: 20px;
 }
-.task-group h3 {
+.task-group h2 {
   margin: 0 0 9px;
   font-size: 0.875rem;
   font-weight: 650;
   color: #4b5c52;
 }
-.task-group.overdue h3,
+.task-group.overdue h2,
 .task-group.overdue small {
   color: #963f35;
 }
-.task-group.today h3 {
+.task-group.today h2 {
   color: #315f44;
 }
 .count {
@@ -251,7 +250,7 @@ a:focus-visible {
     padding: 28px 16px 48px;
   }
   .header-inner {
-    padding: 12px 16px;
+    padding: 8px 12px;
   }
   .panel {
     padding: 18px;
@@ -300,31 +299,6 @@ a:focus-visible {
   margin-top: 20px;
 }
 
-.view-heading {
-  display: flex;
-  align-items: flex-start;
-  justify-content: space-between;
-  gap: 12px;
-  flex-wrap: wrap;
-}
-.view-heading p {
-  margin-bottom: 0;
-}
-.view-actions {
-  display: flex;
-  gap: 6px;
-  align-items: center;
-}
-.view-actions .primary {
-  width: auto;
-  white-space: nowrap;
-}
-.heading h1:focus {
-  outline: none;
-}
-.heading > p {
-  margin: 8px 0 0;
-}
 .compact-task-list {
   overflow: visible;
 }
@@ -405,8 +379,129 @@ a:focus-visible {
 .edit-dialog h2 {
   overflow-wrap: anywhere;
 }
+
+.main-nav {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  flex: none;
+}
+.nav-item {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
+  min-height: 44px;
+  padding: 6px 12px;
+  white-space: nowrap;
+  font-weight: 650;
+  border: 0;
+  border-radius: 7px;
+  background: transparent;
+  color: #315f44;
+}
+.nav-home-icon {
+  font-size: 1.45rem;
+  line-height: 1;
+}
+.nav-item:hover,
+.nav-item[aria-current="page"] {
+  background: #e4ede1;
+}
+.nav-add {
+  background: #315f44;
+  color: white;
+}
+.nav-add:hover {
+  background: #234b33;
+}
+.nav-add[aria-current="page"] {
+  background: #dbe8d7;
+  color: #234b33;
+}
+.nav-item:disabled {
+  cursor: default;
+}
+.account-options .options-trigger {
+  background: #e4ede1;
+  border-radius: 50%;
+}
+.account-options .options-trigger:hover,
+.account-options .options-trigger[aria-expanded="true"] {
+  background: #dbe8d7;
+}
+.account-options .options-panel {
+  z-index: 20;
+}
+.account-icon {
+  position: relative;
+  width: 24px;
+  height: 24px;
+}
+.account-icon::before,
+.account-icon::after {
+  content: "";
+  position: absolute;
+  left: 50%;
+  transform: translateX(-50%);
+  background: currentColor;
+}
+.account-icon::before {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  top: 2px;
+}
+.account-icon::after {
+  width: 18px;
+  height: 9px;
+  border-radius: 9px 9px 3px 3px;
+  bottom: 2px;
+}
+.account-name {
+  margin: 0;
+  padding: 10px 12px;
+  font-size: 0.875rem;
+  font-weight: 650;
+  color: #24372f;
+  border-bottom: 1px solid #edf0eb;
+  overflow-wrap: anywhere;
+}
+.signed-in-main {
+  padding-top: 12px;
+}
+.signed-in-main > .task-section:first-of-type {
+  margin-top: 0;
+}
+.signed-in-main .task-group:first-of-type {
+  margin-top: 12px;
+}
+.section-heading h1 {
+  font-size: 1.13rem;
+  letter-spacing: -0.02em;
+  margin: 0;
+}
+.section-heading h1:focus {
+  outline: 3px solid #b97927;
+  outline-offset: 3px;
+  border-radius: 2px;
+}
+.sync-status {
+  margin: 0 0 12px;
+}
+.visually-hidden {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  padding: 0;
+  margin: -1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
 @media (max-width: 480px) {
-  .view-actions {
-    margin-left: auto;
+  .nav-item {
+    font-size: 0.9375rem;
+    padding: 6px 10px;
   }
 }
