@@ -95,9 +95,15 @@ test("create a recurring task, complete it and see the next occurrence and histo
   await page.getByRole("link", { name: "Demo user 1" }).click();
   const name = `Recurring task ${Date.now()}`;
   await page.getByLabel("Task name").fill(name);
-  await page.getByLabel("Repeat", { exact: true }).selectOption("fixed");
-  await page.getByLabel("Due date").fill("2024-01-31");
-  await page.getByLabel("Period").selectOption("months");
+  await page
+    .getByRole("combobox", { name: "Repeat", exact: true })
+    .selectOption("fixed");
+  await page
+    .getByRole("textbox", { name: "Due date", exact: true })
+    .fill("2024-01-31");
+  await page
+    .getByRole("combobox", { name: "Period", exact: true })
+    .selectOption("months");
   await page.getByRole("button", { name: "Add task" }).click();
   await page
     .getByRole("button", { name: `Complete ${name}`, exact: true })
@@ -136,11 +142,15 @@ test("configure and use suggestions without creating tasks automatically", async
   await expect(suggestion).toBeVisible();
   await suggestion.getByRole("button", { name: "Use suggestion" }).click();
   await expect(page.getByLabel("Task name")).toHaveValue(name);
-  await expect(page.getByLabel("Repeat", { exact: true })).toHaveValue("fixed");
+  await expect(
+    page.getByRole("combobox", { name: "Repeat", exact: true }),
+  ).toHaveValue("fixed");
   await expect(
     page.locator(".task-group").getByText(name, { exact: true }),
   ).toHaveCount(0);
-  await page.getByLabel("Due date").fill("2024-01-31");
+  await page
+    .getByRole("textbox", { name: "Due date", exact: true })
+    .fill("2024-01-31");
   await page.getByRole("button", { name: "Add task", exact: true }).click();
   await expect(
     page.locator(".task-group").getByText(name, { exact: true }),
