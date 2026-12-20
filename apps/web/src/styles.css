@@ -278,3 +278,27 @@ a:focus-visible {
   font-size: 0.875rem;
   min-height: 44px;
 }
+
+.suggestion-library {
+  margin-top: 16px;
+}
+.suggestion-library summary {
+  cursor: pointer;
+  font-weight: 650;
+}
+.suggestion-library summary:focus-visible {
+  outline: 3px solid #b97927;
+  outline-offset: 3px;
+}
+.suggestion-library p {
+  margin: 12px 0 8px;
+}
+.suggestion-editor {
+  margin: 12px 0 20px;
+}
+.suggestion-list {
+  margin-top: 12px;
+}
+.hidden-suggestions {
+  margin-top: 20px;
+}

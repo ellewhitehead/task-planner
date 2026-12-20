@@ -633,6 +633,10 @@ test("recurrence migration preserves existing one-off tasks and completion histo
           .selectAll()
           .orderBy("id")
           .execute();
+        assert.equal(
+          (await db.selectFrom("suggestions").selectAll().execute()).length,
+          6,
+        );
         assert.ok(
           rows.every(
             (row) => row.responsible_by === null && row.claimed_by === null,
@@ -888,6 +892,204 @@ test(
       await takeoverSocketClosed;
     } finally {
       await app.close();
+    }
+  },
+);
+
+test(
+  "suggestion library is shared, optional, versioned and persistent",
+  { timeout: 10_000 },
+  async () => {
+    const folder = await mkdtemp(join(tmpdir(), "household-suggestions-"));
+    const options = {
+      database: join(folder, "suggestions.sqlite"),
+      origin,
+      testOidc: true,
+      environment: "test",
+    };
+    let app = await createApp(options);
+    try {
+      assert.equal((await app.inject("/api/suggestions")).statusCode, 401);
+      const first = await signIn(app, "first");
+      const second = await signIn(app, "second");
+      const firstCookies = {
+        session: first.cookies.find((cookie) => cookie.name === "session")!
+          .value,
+      };
+      const secondCookies = {
+        session: second.cookies.find((cookie) => cookie.name === "session")!
+          .value,
+      };
+      const list = async (cookies: typeof firstCookies) =>
+        (await app.inject({ url: "/api/suggestions", cookies })).json() as {
+          id: number;
+          version: number;
+          name: string;
+          enabled: boolean;
+          repeat_mode: string | null;
+          repeat_unit: string | null;
+          repeat_interval: number | null;
+        }[];
+      const send = (
+        cookies: typeof firstCookies,
+        path: string,
+        payload: object,
+      ) =>
+        app.inject({
+          method: "POST",
+          url: path,
+          cookies,
+          headers: { origin },
+          payload,
+        });
+      const starters = await list(firstCookies);
+      assert.ok(starters.length >= 4);
+      assert.ok(starters.every((item) => item.enabled && item.version === 0));
+      assert.deepEqual(await list(secondCookies), starters);
+      assert.deepEqual(
+        (await app.inject({ url: "/api/tasks", cookies: firstCookies })).json(),
+        [],
+      );
+      assert.equal(
+        (
+          await app.inject({
+            method: "POST",
+            url: "/api/suggestions",
+            headers: { origin },
+            payload: { name: "No session" },
+          })
+        ).statusCode,
+        401,
+      );
+      assert.equal(
+        (
+          await app.inject({
+            method: "POST",
+            url: "/api/suggestions",
+            cookies: firstCookies,
+            headers: { origin: "https://other.example" },
+            payload: { name: "Wrong origin" },
+          })
+        ).statusCode,
+        403,
+      );
+      for (const input of [
+        { name: "   " },
+        {
+          name: "Invalid repeat",
+          recurrence: { mode: "fixed", unit: "weeks", interval: 0 },
+        },
+        { name: "Unexpected property", due_date: "2024-01-01" },
+      ])
+        assert.equal(
+          (await send(firstCookies, "/api/suggestions", input)).statusCode,
+          400,
+        );
+      const socket = await app.injectWS("/api/events", {
+        headers: { origin, cookie: `session=${secondCookies.session}` },
+      });
+      const notice = once(socket, "message");
+      const created = await send(firstCookies, "/api/suggestions", {
+        name: "  Clean shower screen ",
+        recurrence: { mode: "after_completion", unit: "weeks", interval: 2 },
+      });
+      assert.equal(created.statusCode, 201, created.body);
+      assert.equal(String((await notice)[0]), "tasks-changed");
+      const custom = created.json();
+      assert.equal(custom.name, "Clean shower screen");
+      assert.equal(custom.repeat_interval, 2);
+      assert.equal(custom.enabled, true);
+      assert.equal(custom.version, 0);
+      assert.ok(
+        (await list(secondCookies)).some((item) => item.id === custom.id),
+      );
+      const closed = once(socket, "close");
+      socket.terminate();
+      await closed;
+      const starter = starters[0];
+      const starterRecurrence = {
+        mode: starter.repeat_mode,
+        unit: starter.repeat_unit,
+        interval: starter.repeat_interval,
+      };
+      const hide = await send(secondCookies, `/api/suggestions/${starter.id}`, {
+        name: starter.name,
+        recurrence: starterRecurrence,
+        enabled: false,
+        version: starter.version,
+      });
+      assert.equal(hide.statusCode, 200, hide.body);
+      assert.equal(hide.json().enabled, false);
+      const stale = await send(firstCookies, `/api/suggestions/${starter.id}`, {
+        name: "Stale change",
+        enabled: true,
+        version: 0,
+      });
+      assert.equal(stale.statusCode, 409);
+      assert.equal(
+        (
+          await send(firstCookies, "/api/suggestions/999999", {
+            name: "Missing",
+            enabled: true,
+            version: 0,
+          })
+        ).statusCode,
+        404,
+      );
+      const edited = await send(
+        secondCookies,
+        `/api/suggestions/${custom.id}`,
+        { name: "Clean glass", enabled: true, version: 0 },
+      );
+      assert.equal(edited.statusCode, 200);
+      assert.equal(edited.json().repeat_mode, null);
+      assert.equal(edited.json().version, 1);
+      assert.deepEqual(
+        (
+          await app.inject({ url: "/api/tasks", cookies: secondCookies })
+        ).json(),
+        [],
+      );
+      const beforeRestart = await list(firstCookies);
+      await app.close();
+      app = await createApp(options);
+      assert.deepEqual(await list(secondCookies), beforeRestart);
+      const enable = await send(
+        firstCookies,
+        `/api/suggestions/${starter.id}`,
+        {
+          name: starter.name,
+          recurrence: starterRecurrence,
+          enabled: true,
+          version: 1,
+        },
+      );
+      assert.equal(enable.statusCode, 200);
+      assert.equal(enable.json().enabled, true);
+      // Editing a suggestion does not mutate an already-created task.
+      const added = await send(firstCookies, "/api/tasks", {
+        name: edited.json().name,
+      });
+      assert.equal(added.statusCode, 201);
+      assert.equal(
+        (
+          await send(secondCookies, `/api/suggestions/${custom.id}`, {
+            name: "Clean window",
+            enabled: false,
+            version: 1,
+          })
+        ).statusCode,
+        200,
+      );
+      assert.equal(
+        (
+          await app.inject({ url: "/api/tasks", cookies: firstCookies })
+        ).json()[0].name,
+        "Clean glass",
+      );
+    } finally {
+      await app.close();
+      await rm(folder, { recursive: true, force: true });
     }
   },
 );

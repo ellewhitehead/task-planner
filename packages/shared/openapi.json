@@ -506,6 +506,99 @@
           }
         }
       }
+    },
+    "/api/suggestions": {
+      "get": {
+        "responses": {
+          "200": {
+            "description": "Shared task suggestions",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/Suggestion"
+                  }
+                }
+              }
+            }
+          }
+        }
+      },
+      "post": {
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/NewSuggestion"
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "Created suggestion",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Suggestion"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid suggestion"
+          }
+        }
+      }
+    },
+    "/api/suggestions/{id}": {
+      "post": {
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 9007199254740991
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/UpdateSuggestion"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Updated suggestion",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Suggestion"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid suggestion"
+          },
+          "404": {
+            "description": "Suggestion not found"
+          },
+          "409": {
+            "description": "Stale suggestion"
+          }
+        }
+      }
     }
   },
   "components": {
@@ -741,6 +834,86 @@
             "minimum": 1,
             "maximum": 9007199254740991,
             "nullable": true
+          }
+        }
+      },
+      "NewSuggestion": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["name"],
+        "properties": {
+          "name": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 200
+          },
+          "recurrence": {
+            "$ref": "#/components/schemas/Recurrence"
+          }
+        }
+      },
+      "UpdateSuggestion": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["name", "enabled", "version"],
+        "properties": {
+          "name": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 200
+          },
+          "recurrence": {
+            "$ref": "#/components/schemas/Recurrence"
+          },
+          "enabled": {
+            "type": "boolean"
+          },
+          "version": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 9007199254740991
+          }
+        }
+      },
+      "Suggestion": {
+        "type": "object",
+        "required": [
+          "id",
+          "name",
+          "repeat_mode",
+          "repeat_unit",
+          "repeat_interval",
+          "version",
+          "enabled"
+        ],
+        "properties": {
+          "id": {
+            "type": "integer"
+          },
+          "name": {
+            "type": "string"
+          },
+          "repeat_mode": {
+            "type": "string",
+            "enum": ["fixed", "after_completion"],
+            "nullable": true
+          },
+          "repeat_unit": {
+            "type": "string",
+            "enum": ["days", "weeks", "months"],
+            "nullable": true
+          },
+          "repeat_interval": {
+            "type": "integer",
+            "nullable": true
+          },
+          "version": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 9007199254740991
+          },
+          "enabled": {
+            "type": "boolean"
           }
         }
       }

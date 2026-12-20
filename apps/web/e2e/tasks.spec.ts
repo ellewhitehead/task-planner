@@ -114,3 +114,121 @@ test("create a recurring task, complete it and see the next occurrence and histo
     page.locator(".completed").getByRole("listitem").filter({ hasText: name }),
   ).toContainText("Demo user 1");
 });
+
+test("configure and use suggestions without creating tasks automatically", async ({
+  page,
+}) => {
+  await page.goto("/");
+  await page.getByRole("link", { name: "Sign in" }).click();
+  await page.getByRole("link", { name: "Demo user 1" }).click();
+  await page.getByText("Suggested tasks", { exact: true }).click();
+  const name = `Custom suggestion ${Date.now()}`;
+  await page.getByRole("button", { name: "Add custom suggestion" }).click();
+  const editor = page.getByRole("form", { name: "New suggestion" });
+  await editor.getByLabel("Suggestion name").fill(name);
+  await editor.getByLabel("Suggested repeat").selectOption("fixed");
+  await editor.getByLabel("Period").selectOption("months");
+  await editor.getByRole("button", { name: "Save suggestion" }).click();
+  const suggestion = page
+    .locator(".suggestion-list")
+    .getByRole("listitem")
+    .filter({ hasText: name });
+  await expect(suggestion).toBeVisible();
+  await suggestion.getByRole("button", { name: "Use suggestion" }).click();
+  await expect(page.getByLabel("Task name")).toHaveValue(name);
+  await expect(page.getByLabel("Repeat", { exact: true })).toHaveValue("fixed");
+  await expect(
+    page.locator(".task-group").getByText(name, { exact: true }),
+  ).toHaveCount(0);
+  await page.getByLabel("Due date").fill("2024-01-31");
+  await page.getByRole("button", { name: "Add task", exact: true }).click();
+  await expect(
+    page.locator(".task-group").getByText(name, { exact: true }),
+  ).toBeVisible();
+  await suggestion.getByRole("button", { name: "Hide", exact: true }).click();
+  await expect(suggestion).not.toBeVisible();
+  await page.getByText(/Hidden suggestions/).click();
+  await expect(suggestion).toBeVisible();
+  await suggestion.getByRole("button", { name: "Enable", exact: true }).click();
+  await expect(
+    suggestion.getByRole("button", { name: "Use suggestion" }),
+  ).toBeVisible();
+  await suggestion.getByRole("button", { name: "Edit", exact: true }).click();
+  const edit = page.getByRole("form", { name: "Edit suggestion" });
+  await edit.getByLabel("Suggestion name").fill(name + " revised");
+  await edit.getByRole("button", { name: "Save suggestion" }).click();
+  await expect(
+    page
+      .locator(".suggestion-list")
+      .getByText(name + " revised", { exact: true }),
+  ).toBeVisible();
+  await expect(
+    page.locator(".task-group").getByText(name, { exact: true }),
+  ).toBeVisible();
+});
+
+test("shared tasks refresh independently when optional household data is unavailable", async ({
+  browser,
+  baseURL,
+}) => {
+  const first = await browser.newContext({ baseURL });
+  const second = await browser.newContext({ baseURL });
+  try {
+    const firstPage = await first.newPage();
+    const secondPage = await second.newPage();
+    for (const [page, account] of [
+      [firstPage, "Demo user 1"],
+      [secondPage, "Demo user 2"],
+    ] as const) {
+      await page.goto("/");
+      await page.getByRole("link", { name: "Sign in" }).click();
+      await page.getByRole("link", { name: account }).click();
+      await expect(page.getByText(`Signed in as ${account}`)).toBeVisible();
+    }
+    await firstPage.getByText("Suggested tasks", { exact: true }).click();
+    const previousSuggestion = firstPage
+      .locator(".suggestion-list strong")
+      .first();
+    await expect(previousSuggestion).toBeVisible();
+    const previousName = await previousSuggestion.innerText();
+    const responsibility = firstPage.getByLabel("Default responsibility");
+    await expect(
+      responsibility.getByRole("option", { name: "Demo user 1" }),
+    ).toBeAttached();
+    await expect(
+      firstPage.getByText("Reconnecting to shared tasks…"),
+    ).toHaveCount(0);
+    await firstPage.route("**/api/suggestions", (route) =>
+      route.fulfill({ status: 503, body: "Unavailable" }),
+    );
+    await firstPage.route("**/api/users", (route) =>
+      route.fulfill({ status: 503, body: "Unavailable" }),
+    );
+    const name = `Task despite library failure ${Date.now()}`;
+    await secondPage.getByLabel("Task name").fill(name);
+    await secondPage
+      .getByRole("button", { name: "Add task", exact: true })
+      .click();
+    await expect(
+      firstPage.locator(".task-group").getByText(name, { exact: true }),
+    ).toBeVisible();
+    await expect(
+      firstPage.getByText("Updating household members and suggestions…"),
+    ).toBeVisible();
+    await expect(
+      firstPage.getByText("Reconnecting to shared tasks…"),
+    ).toHaveCount(0);
+    await expect(previousSuggestion).toHaveText(previousName);
+    await expect(
+      responsibility.getByRole("option", { name: "Demo user 1" }),
+    ).toBeAttached();
+    await firstPage.unroute("**/api/suggestions");
+    await firstPage.unroute("**/api/users");
+    await expect(
+      firstPage.getByText("Updating household members and suggestions…"),
+    ).toHaveCount(0);
+  } finally {
+    await first.close();
+    await second.close();
+  }
+});

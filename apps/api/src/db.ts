@@ -12,6 +12,19 @@ interface Schema {
     name: string;
   };
   sessions: { token: string; user_id: number; expires: number };
+  suggestions: {
+    id: Generated<number>;
+    name: string;
+    repeat_mode: "fixed" | "after_completion" | null;
+    repeat_unit: "days" | "weeks" | "months" | null;
+    repeat_interval: number | null;
+    enabled: Generated<number>;
+    version: Generated<number>;
+    created_by: number | null;
+    updated_by: number | null;
+    created_at: string;
+    updated_at: string;
+  };
   tasks: {
     id: Generated<number>;
     name: string;
@@ -161,6 +174,95 @@ export async function openDatabase(filename: string, backup?: BackupOptions) {
                 .alterTable("tasks")
                 .addColumn("claimed_by", "integer", (c) =>
                   c.references("users.id"),
+                )
+                .execute();
+            },
+          },
+          "004_task_suggestions": {
+            async up(db) {
+              await db.schema
+                .createTable("suggestions")
+                .addColumn("id", "integer", (c) =>
+                  c.primaryKey().autoIncrement(),
+                )
+                .addColumn("name", "text", (c) =>
+                  c.notNull().check(sql`length(trim(name)) between 1 and 200`),
+                )
+                .addColumn("repeat_mode", "text")
+                .addColumn("repeat_unit", "text")
+                .addColumn("repeat_interval", "integer")
+                .addColumn("enabled", "integer", (c) =>
+                  c
+                    .notNull()
+                    .defaultTo(1)
+                    .check(sql`enabled in (0, 1)`),
+                )
+                .addColumn("version", "integer", (c) =>
+                  c
+                    .notNull()
+                    .defaultTo(0)
+                    .check(sql`version >= 0`),
+                )
+                .addColumn("created_by", "integer", (c) =>
+                  c.references("users.id"),
+                )
+                .addColumn("updated_by", "integer", (c) =>
+                  c.references("users.id"),
+                )
+                .addColumn("created_at", "text", (c) => c.notNull())
+                .addColumn("updated_at", "text", (c) => c.notNull())
+                .addCheckConstraint(
+                  "valid_suggestion_recurrence",
+                  sql`(repeat_mode is null and repeat_unit is null and repeat_interval is null) or (repeat_mode is not null and repeat_mode in ('fixed', 'after_completion') and repeat_unit is not null and repeat_unit in ('days', 'weeks', 'months') and repeat_interval is not null and repeat_interval between 1 and 365 and typeof(repeat_interval) = 'integer')`,
+                )
+                .execute();
+              const now = new Date().toISOString();
+              const entries = [
+                {
+                  name: "Clean bathroom",
+                  repeat_mode: "after_completion",
+                  repeat_unit: "weeks",
+                  repeat_interval: 1,
+                },
+                {
+                  name: "Vacuum floors",
+                  repeat_mode: "after_completion",
+                  repeat_unit: "weeks",
+                  repeat_interval: 1,
+                },
+                {
+                  name: "Test smoke alarms",
+                  repeat_mode: "fixed",
+                  repeat_unit: "months",
+                  repeat_interval: 1,
+                },
+                {
+                  name: "Check household supplies",
+                  repeat_mode: "after_completion",
+                  repeat_unit: "weeks",
+                  repeat_interval: 1,
+                },
+                {
+                  name: "Review household paperwork",
+                  repeat_mode: "fixed",
+                  repeat_unit: "months",
+                  repeat_interval: 1,
+                },
+                {
+                  name: "Replace worn batteries",
+                  repeat_mode: null,
+                  repeat_unit: null,
+                  repeat_interval: null,
+                },
+              ];
+              await db
+                .insertInto("suggestions")
+                .values(
+                  entries.map((entry) => ({
+                    ...entry,
+                    created_at: now,
+                    updated_at: now,
+                  })),
                 )
                 .execute();
             },

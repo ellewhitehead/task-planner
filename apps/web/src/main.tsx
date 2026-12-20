@@ -1,11 +1,14 @@
-import { useEffect, useState, type FormEvent } from "react";
+import { useEffect, useRef, useState, type FormEvent } from "react";
 import { createRoot } from "react-dom/client";
 import type { components } from "../../../packages/shared/src/api";
 import { groupOutstandingTasks, localDate } from "./task-groups";
+import { SuggestionLibrary, suggestionRecurrence } from "./suggestion-library";
 import "./styles.css";
 
 type User = components["schemas"]["User"];
 type Recurrence = components["schemas"]["Recurrence"];
+type Suggestion = components["schemas"]["Suggestion"];
+type NewSuggestion = components["schemas"]["NewSuggestion"];
 type Task = components["schemas"]["Task"];
 
 class ApiError extends Error {
@@ -45,6 +48,8 @@ function App() {
   const [user, setUser] = useState<User | null>(null);
   const [loading, setLoading] = useState(true);
   const [tasks, setTasks] = useState<Task[]>([]);
+  const [suggestions, setSuggestions] = useState<Suggestion[]>([]);
+  const taskNameInput = useRef<HTMLInputElement>(null);
   const [name, setName] = useState("");
   const [date, setDate] = useState("");
   const [responsible, setResponsible] = useState<number | null>(null);
@@ -65,7 +70,11 @@ function App() {
   const [busy, setBusy] = useState(false);
   const [revision, setRevision] = useState(0);
   const [connected, setConnected] = useState(false);
-  const [syncError, setSyncError] = useState(false);
+  const [syncErrors, setSyncErrors] = useState({
+    tasks: false,
+    users: false,
+    suggestions: false,
+  });
   const [error, setError] = useState(() =>
     new URLSearchParams(window.location.search).get("signin") === "expired"
       ? import.meta.env.DEV
@@ -78,10 +87,13 @@ function App() {
       try {
         setUser(await api<User>("/me"));
         setTasks(await api<Task[]>("/tasks"));
-        setUsers(await api<User[]>("/users"));
       } catch (err) {
-        if (err instanceof Error && err.message !== "Sign in required")
+        if (err instanceof ApiError && err.status === 401) {
+          setUser(null);
+          setTasks([]);
+        } else if (err instanceof Error) {
           setError(err.message);
+        }
       } finally {
         setLoading(false);
       }
@@ -133,32 +145,42 @@ function App() {
   useEffect(() => {
     if (!user || loading || busy) return;
     const controller = new AbortController();
-    let retry: ReturnType<typeof setTimeout>;
-    async function refresh() {
+    type Resource = keyof typeof syncErrors;
+    const retries: Partial<Record<Resource, ReturnType<typeof setTimeout>>> =
+      {};
+    async function refresh<T>(resource: Resource, update: (value: T) => void) {
+      if (controller.signal.aborted) return;
       try {
-        const latest = await api<Task[]>("/tasks", {
+        const value = await api<T>(`/${resource}`, {
           signal: controller.signal,
         });
-        if (!controller.signal.aborted) {
-          setTasks(latest);
-          setUsers(await api<User[]>("/users", { signal: controller.signal }));
-          setSyncError(false);
-        }
+        if (controller.signal.aborted) return;
+        update(value);
+        setSyncErrors((current) => ({ ...current, [resource]: false }));
       } catch (err) {
         if (controller.signal.aborted) return;
-        if (err instanceof Error && err.message === "Sign in required") {
+        if (err instanceof ApiError && err.status === 401) {
+          controller.abort();
           setUser(null);
           setTasks([]);
+          setUsers([]);
+          setSuggestions([]);
+          setEditing(null);
         } else {
-          setSyncError(true);
-          retry = setTimeout(() => void refresh(), 2000);
+          setSyncErrors((current) => ({ ...current, [resource]: true }));
+          retries[resource] = setTimeout(
+            () => void refresh(resource, update),
+            2000,
+          );
         }
       }
     }
-    void refresh();
+    void refresh<Task[]>("tasks", setTasks);
+    void refresh<User[]>("users", setUsers);
+    void refresh<Suggestion[]>("suggestions", setSuggestions);
     return () => {
       controller.abort();
-      clearTimeout(retry);
+      for (const retry of Object.values(retries)) clearTimeout(retry);
     };
   }, [user, loading, busy, revision]);
   async function addTask(event: FormEvent) {
@@ -183,6 +205,61 @@ function App() {
       setResponsible(null);
     } catch (err) {
       setError(err instanceof Error ? err.message : "Could not add task.");
+    } finally {
+      setBusy(false);
+    }
+  }
+  function useSuggestion(suggestion: Suggestion) {
+    const recurrence = suggestionRecurrence(suggestion);
+    setName(suggestion.name);
+    setMode(recurrence?.mode ?? "");
+    setUnit(recurrence?.unit ?? "weeks");
+    setIntervalValue(recurrence?.interval ?? 1);
+    taskNameInput.current?.focus();
+  }
+  async function saveSuggestion(
+    input: NewSuggestion,
+    existing?: Suggestion,
+    enabled?: boolean,
+  ) {
+    setBusy(true);
+    setError("");
+    try {
+      const saved = await api<Suggestion>(
+        existing ? `/suggestions/${existing.id}` : "/suggestions",
+        {
+          method: "POST",
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify(
+            existing
+              ? {
+                  ...input,
+                  version: existing.version,
+                  enabled: enabled ?? existing.enabled,
+                }
+              : input,
+          ),
+        },
+      );
+      setSuggestions((current) =>
+        existing
+          ? current.map((suggestion) =>
+              suggestion.id === saved.id ? saved : suggestion,
+            )
+          : [...current, saved],
+      );
+      return true;
+    } catch (err) {
+      const conflict = err instanceof ApiError && err.status === 409;
+      setError(
+        conflict
+          ? "This suggestion has changed. Review the latest suggestions and try again."
+          : err instanceof Error
+            ? err.message
+            : "Could not save suggestion.",
+      );
+      setRevision((current) => current + 1);
+      return conflict;
     } finally {
       setBusy(false);
     }
@@ -258,6 +335,7 @@ function App() {
       setUser(null);
       setTasks([]);
       setEditing(null);
+      setSuggestions([]);
       setResponsible(null);
     } catch (err) {
       setError(err instanceof Error ? err.message : "Could not sign out.");
@@ -319,8 +397,11 @@ function App() {
             <div className="heading">
               <h1>Tasks</h1>
               <p>Signed in as {user.name}</p>
-              {(!connected || syncError) && (
+              {(!connected || syncErrors.tasks) && (
                 <p role="status">Reconnecting to shared tasks…</p>
+              )}
+              {(syncErrors.users || syncErrors.suggestions) && (
+                <p role="status">Updating household members and suggestions…</p>
               )}
             </div>
             <section className="panel">
@@ -331,6 +412,7 @@ function App() {
                   <input
                     required
                     maxLength={200}
+                    ref={taskNameInput}
                     placeholder="e.g. Replace batteries"
                     value={name}
                     onChange={(e) => setName(e.target.value)}
@@ -412,6 +494,12 @@ function App() {
                 </button>
               </form>
             </section>
+            <SuggestionLibrary
+              suggestions={suggestions}
+              busy={busy}
+              onUse={useSuggestion}
+              onSave={saveSuggestion}
+            />
             {editing && (
               <section className="panel edit-panel" aria-label="Update task">
                 <h2>

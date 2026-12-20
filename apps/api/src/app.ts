@@ -346,6 +346,134 @@ export async function createApp(options: {
         reply.clearCookie("session", cookieOptions);
         return reply.code(204).send();
       });
+      const suggestionQuery = (database = db) =>
+        database
+          .selectFrom("suggestions")
+          .select([
+            "id",
+            "name",
+            "repeat_mode",
+            "repeat_unit",
+            "repeat_interval",
+            "enabled",
+            "version",
+          ]);
+      const suggestionResponse = <T extends { enabled: number }>(row: T) => ({
+        ...row,
+        enabled: row.enabled === 1,
+      });
+      api.get("/suggestions", async () =>
+        (await suggestionQuery().orderBy("id").execute()).map(
+          suggestionResponse,
+        ),
+      );
+      api.post<{ Body: components["schemas"]["NewSuggestion"] }>(
+        "/suggestions",
+        {
+          schema: {
+            body: {
+              ...contract.components.schemas.NewSuggestion,
+              properties: {
+                ...contract.components.schemas.NewSuggestion.properties,
+                recurrence: contract.components.schemas.Recurrence,
+              },
+            },
+          },
+        },
+        async (request, reply) => {
+          const name = request.body.name.trim();
+          if (!name)
+            return reply.code(400).send({ error: "Enter a suggestion name" });
+          const recurrence = request.body.recurrence;
+          const now = new Date().toISOString();
+          const created = await db.transaction().execute(async (trx) => {
+            const row = await trx
+              .insertInto("suggestions")
+              .values({
+                name,
+                repeat_mode: recurrence?.mode ?? null,
+                repeat_unit: recurrence?.unit ?? null,
+                repeat_interval: recurrence?.interval ?? null,
+                created_at: now,
+                updated_at: now,
+                created_by: request.user.id,
+                updated_by: request.user.id,
+              })
+              .returning("id")
+              .executeTakeFirstOrThrow();
+            return suggestionQuery(trx)
+              .where("id", "=", row.id)
+              .executeTakeFirstOrThrow();
+          });
+          await notifyTasksChanged();
+          return reply.code(201).send(suggestionResponse(created));
+        },
+      );
+      api.post<{
+        Params: { id: string };
+        Body: components["schemas"]["UpdateSuggestion"];
+      }>(
+        "/suggestions/:id",
+        {
+          schema: {
+            params: {
+              type: "object",
+              required: ["id"],
+              properties: { id: { type: "string", pattern: "^[0-9]+$" } },
+            },
+            body: {
+              ...contract.components.schemas.UpdateSuggestion,
+              properties: {
+                ...contract.components.schemas.UpdateSuggestion.properties,
+                recurrence: contract.components.schemas.Recurrence,
+              },
+            },
+          },
+        },
+        async (request, reply) => {
+          const id = Number(request.params.id);
+          const name = request.body.name.trim();
+          if (!Number.isSafeInteger(id) || id < 1 || !name)
+            return reply.code(400).send({ error: "Invalid suggestion" });
+          const { recurrence, enabled, version } = request.body;
+          const updated = await db.transaction().execute(async (trx) => {
+            const changed = await trx
+              .updateTable("suggestions")
+              .set({
+                name,
+                repeat_mode: recurrence?.mode ?? null,
+                repeat_unit: recurrence?.unit ?? null,
+                repeat_interval: recurrence?.interval ?? null,
+                enabled: enabled ? 1 : 0,
+                version: version + 1,
+                updated_at: new Date().toISOString(),
+                updated_by: request.user.id,
+              })
+              .where("id", "=", id)
+              .where("version", "=", version)
+              .returning("id")
+              .executeTakeFirst();
+            if (!changed) {
+              const exists = await suggestionQuery(trx)
+                .where("id", "=", id)
+                .executeTakeFirst();
+              return exists ? 409 : 404;
+            }
+            return suggestionQuery(trx)
+              .where("id", "=", id)
+              .executeTakeFirstOrThrow();
+          });
+          if (typeof updated === "number")
+            return reply.code(updated).send({
+              error:
+                updated === 404
+                  ? "Suggestion not found"
+                  : "Suggestion has changed",
+            });
+          await notifyTasksChanged();
+          return suggestionResponse(updated);
+        },
+      );
       const taskQuery = (database = db) =>
         database
           .selectFrom("tasks")
