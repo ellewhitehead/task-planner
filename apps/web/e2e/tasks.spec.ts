@@ -60,3 +60,31 @@ test("two browsers see task changes without refreshing", async ({
     await second.close();
   }
 });
+
+test("create a recurring task, complete it and see the next occurrence and history", async ({
+  page,
+}) => {
+  await page.goto("/");
+  await page.getByRole("link", { name: "Sign in" }).click();
+  await page.getByRole("link", { name: "Demo user 1" }).click();
+  const name = `Recurring task ${Date.now()}`;
+  await page.getByLabel("Task name").fill(name);
+  await page.getByLabel("Repeat", { exact: true }).selectOption("fixed");
+  await page.getByLabel("Due date").fill("2024-01-31");
+  await page.getByLabel("Period").selectOption("months");
+  await page.getByRole("button", { name: "Add task" }).click();
+  await page
+    .getByRole("button", { name: `Complete ${name}`, exact: true })
+    .click();
+  await expect(
+    page.locator(".completed").getByText(name, { exact: true }),
+  ).toBeVisible();
+  const next = page
+    .locator(".task-group")
+    .getByRole("listitem")
+    .filter({ hasText: name });
+  await expect(next).toContainText("29 Feb 2024");
+  await expect(
+    page.locator(".completed").getByRole("listitem").filter({ hasText: name }),
+  ).toContainText("Demo user 1");
+});

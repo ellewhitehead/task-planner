@@ -4,6 +4,9 @@ import { mkdtemp, rm } from "node:fs/promises";
 import { once } from "node:events";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import Database from "better-sqlite3";
+import { openDatabase } from "./db.js";
+import { nextDate } from "./recurrence.js";
 import { createApp } from "./app.js";
 
 const origin = "http://localhost:5173";
@@ -317,3 +320,337 @@ test(
     }
   },
 );
+
+test("recurring occurrences advance atomically, preserve history, support correction and safe undo", async () => {
+  const app = await createApp({
+    database: ":memory:",
+    origin,
+    testOidc: true,
+    environment: "test",
+  });
+  try {
+    const first = await signIn(app, "first");
+    const second = await signIn(app, "second");
+    const cookies = {
+      session: first.cookies.find((cookie) => cookie.name === "session")!.value,
+    };
+    const secondCookies = {
+      session: second.cookies.find((cookie) => cookie.name === "session")!
+        .value,
+    };
+    const person = (
+      await app.inject({ url: "/api/me", cookies: secondCookies })
+    ).json().id;
+    const create = async (mode: string) => {
+      const result = await app.inject({
+        method: "POST",
+        url: "/api/tasks",
+        cookies,
+        headers: { origin },
+        payload: {
+          name: mode,
+          due_date: "2024-01-31",
+          recurrence: { mode, unit: "months", interval: 1 },
+        },
+      });
+      assert.equal(result.statusCode, 201, result.body);
+      return result.json();
+    };
+    const change = (id: number, action: string, payload: object) =>
+      app.inject({
+        method: "POST",
+        url: `/api/tasks/${id}/${action}`,
+        cookies,
+        headers: { origin },
+        payload,
+      });
+    const outstanding = async (series: string) => {
+      const list = (
+        await app.inject({ url: "/api/tasks", cookies })
+      ).json() as {
+        id: number;
+        series_id: string;
+        due_date: string;
+        version: number;
+        completed_at: string | null;
+        skipped_at: string | null;
+      }[];
+      const current = list.filter(
+        (task) =>
+          task.series_id === series && !task.completed_at && !task.skipped_at,
+      );
+      assert.equal(current.length, 1);
+      return current[0];
+    };
+    const fixed = await create("fixed");
+    const two = await Promise.all([
+      change(fixed.id, "complete", {
+        version: 0,
+        completion_date: "2024-02-11",
+        completed_by: person,
+      }),
+      change(fixed.id, "complete", {
+        version: 0,
+        completion_date: "2024-02-11",
+        completed_by: person,
+      }),
+    ]);
+    assert.deepEqual(
+      two.map((result) => result.statusCode),
+      [200, 200],
+    );
+    assert.equal(two[0].json().completed_by, person);
+    assert.equal(two[0].json().completion_date, "2024-02-11");
+    assert.equal(
+      (
+        await change(fixed.id, "complete", {
+          version: 0,
+          completion_date: "2024-02-12",
+          completed_by: person,
+        })
+      ).statusCode,
+      409,
+    );
+    assert.equal(
+      (
+        await change(fixed.id, "complete", {
+          version: 0,
+          completion_date: "2024-02-11",
+        })
+      ).statusCode,
+      409,
+    );
+    const february = await outstanding(fixed.series_id);
+    assert.equal(february.due_date, "2024-02-29");
+    assert.equal(
+      (
+        await change(february.id, "reschedule", {
+          version: 0,
+          due_date: "2024-03-08",
+        })
+      ).statusCode,
+      200,
+    );
+    assert.equal(
+      (await change(february.id, "skip", { version: 0 })).statusCode,
+      409,
+    );
+    assert.equal(
+      (await change(february.id, "skip", { version: 1 })).statusCode,
+      200,
+    );
+    assert.equal((await outstanding(fixed.series_id)).due_date, "2024-03-31");
+    assert.equal(
+      (await change(fixed.id, "undo", { version: 1 })).statusCode,
+      409,
+    );
+    const undo = await change(february.id, "undo", { version: 2 });
+    assert.equal(undo.statusCode, 200, undo.body);
+    assert.equal((await outstanding(fixed.series_id)).id, february.id);
+    assert.equal(
+      (await change(february.id, "complete", { version: 1 })).statusCode,
+      409,
+    );
+
+    const after = await create("after_completion");
+    assert.equal(
+      (
+        await change(after.id, "complete", {
+          version: 0,
+          completion_date: "9999-01-01",
+        })
+      ).statusCode,
+      400,
+    );
+    assert.equal(
+      (
+        await change(after.id, "complete", {
+          version: 0,
+          completion_date: "2024-02-10",
+        })
+      ).statusCode,
+      200,
+    );
+    assert.equal((await outstanding(after.series_id)).due_date, "2024-03-10");
+    assert.equal(
+      (
+        await change(after.id, "correct", {
+          version: 1,
+          completion_date: "2024-02-29",
+          completed_by: person,
+        })
+      ).statusCode,
+      200,
+    );
+    assert.equal((await outstanding(after.series_id)).due_date, "2024-03-29");
+    assert.equal(
+      (
+        await change(after.id, "correct", {
+          version: 1,
+          completion_date: "2024-02-28",
+        })
+      ).statusCode,
+      409,
+    );
+    const upcoming = await outstanding(after.series_id);
+    assert.equal(
+      (await change(upcoming.id, "skip", { version: upcoming.version }))
+        .statusCode,
+      200,
+    );
+    assert.equal((await outstanding(after.series_id)).due_date, "2024-04-29");
+    const monthly = await create("after_completion");
+    assert.equal(
+      (await change(monthly.id, "skip", { version: 0 })).statusCode,
+      200,
+    );
+    const clamped = await outstanding(monthly.series_id);
+    assert.equal(clamped.due_date, "2024-02-29");
+    assert.equal(
+      (
+        await change(clamped.id, "reschedule", {
+          version: 0,
+          due_date: "2024-03-15",
+        })
+      ).statusCode,
+      200,
+    );
+    assert.equal(
+      (await change(clamped.id, "skip", { version: 1 })).statusCode,
+      200,
+    );
+    const march = await outstanding(monthly.series_id);
+    assert.equal(march.due_date, "2024-03-31");
+    assert.equal(
+      (
+        await change(march.id, "complete", {
+          version: 0,
+          completion_date: "2024-05-31",
+        })
+      ).statusCode,
+      200,
+    );
+    const june = await outstanding(monthly.series_id);
+    assert.equal(june.due_date, "2024-06-30");
+    assert.equal(
+      (await change(june.id, "skip", { version: 0 })).statusCode,
+      200,
+    );
+    assert.equal((await outstanding(monthly.series_id)).due_date, "2024-07-31");
+    // Corrected actual completion day establishes the monthly anchor even after clamping.
+    const corrected = await create("after_completion");
+    assert.equal(
+      (
+        await change(corrected.id, "complete", {
+          version: 0,
+          completion_date: "2024-01-20",
+        })
+      ).statusCode,
+      200,
+    );
+    assert.equal(
+      (
+        await change(corrected.id, "correct", {
+          version: 1,
+          completion_date: "2024-01-31",
+        })
+      ).statusCode,
+      200,
+    );
+    const clampedCorrection = await outstanding(corrected.series_id);
+    assert.equal(clampedCorrection.due_date, "2024-02-29");
+    assert.equal(
+      (
+        await change(clampedCorrection.id, "skip", {
+          version: clampedCorrection.version,
+        })
+      ).statusCode,
+      200,
+    );
+    assert.equal(
+      (await outstanding(corrected.series_id)).due_date,
+      "2024-03-31",
+    );
+    const racing = await create("fixed");
+    assert.equal(
+      (
+        await change(racing.id, "complete", {
+          version: 0,
+          completion_date: "2024-01-31",
+        })
+      ).statusCode,
+      200,
+    );
+    const soonDeleted = await outstanding(racing.series_id);
+    const [updated, undone] = await Promise.all([
+      change(soonDeleted.id, "reschedule", {
+        version: 0,
+        due_date: soonDeleted.due_date,
+      }),
+      change(racing.id, "undo", { version: 1 }),
+    ]);
+    assert.ok([200, 404].includes(updated.statusCode), updated.body);
+    if (updated.statusCode === 200)
+      assert.equal(updated.json().id, soonDeleted.id);
+    assert.equal(undone.statusCode, 200, undone.body);
+    assert.equal((await outstanding(racing.series_id)).id, racing.id);
+  } finally {
+    await app.close();
+  }
+});
+
+test("calendar recurrence handles leap years and interval boundaries", () => {
+  assert.equal(nextDate("2023-01-31", 1, "months", 31), "2023-02-28");
+  assert.equal(nextDate("2023-02-28", 1, "months", 31), "2023-03-31");
+  assert.equal(nextDate("2024-01-31", 1, "months", 31), "2024-02-29");
+  assert.equal(nextDate("2024-12-31", 2, "days", 31), "2025-01-02");
+  assert.equal(nextDate("2024-12-31", 2, "weeks", 31), "2025-01-14");
+  assert.equal(nextDate("9999-12-31", 1, "months", 31), null);
+});
+
+test("recurrence migration preserves existing one-off tasks and completion history", async () => {
+  const folder = await mkdtemp(join(tmpdir(), "household-migration-"));
+  const file = join(folder, "old.sqlite");
+  try {
+    const legacy = new Database(file);
+    legacy.exec(`
+      PRAGMA foreign_keys = ON;
+      CREATE TABLE kysely_migration (name TEXT PRIMARY KEY NOT NULL, timestamp TEXT NOT NULL);
+      INSERT INTO kysely_migration VALUES ('001_initial', '2024-01-01T00:00:00.000Z');
+      CREATE TABLE users (id INTEGER PRIMARY KEY AUTOINCREMENT, email TEXT NOT NULL UNIQUE, subject TEXT NOT NULL UNIQUE, name TEXT NOT NULL);
+      CREATE TABLE sessions (token TEXT PRIMARY KEY, user_id INTEGER NOT NULL REFERENCES users(id), expires INTEGER NOT NULL);
+      CREATE TABLE tasks (id INTEGER PRIMARY KEY AUTOINCREMENT, name TEXT NOT NULL, due_date TEXT, created_by INTEGER NOT NULL REFERENCES users(id), updated_by INTEGER NOT NULL REFERENCES users(id), created_at TEXT NOT NULL, updated_at TEXT NOT NULL, completed_by INTEGER REFERENCES users(id), completed_at TEXT);
+      INSERT INTO users VALUES (1, 'demo@example.invalid', 'synthetic-subject', 'Demo person');
+      INSERT INTO tasks VALUES (1, 'Outstanding task', NULL, 1, 1, '2024-01-01T00:00:00.000Z', '2024-01-01T00:00:00.000Z', NULL, NULL);
+      INSERT INTO tasks VALUES (2, 'Completed task', '2024-01-01', 1, 1, '2024-01-01T00:00:00.000Z', '2024-01-02T00:00:00.000Z', 1, '2024-01-02T00:00:00.000Z');
+    `);
+    legacy.close();
+    for (let attempt = 0; attempt < 2; attempt++) {
+      const { db } = await openDatabase(file);
+      try {
+        const rows = await db
+          .selectFrom("tasks")
+          .selectAll()
+          .orderBy("id")
+          .execute();
+        assert.deepEqual(
+          rows.map((row) => [
+            row.id,
+            row.series_id,
+            row.version,
+            row.completion_date,
+            row.completed_by,
+          ]),
+          [
+            [1, null, 0, null, null],
+            [2, null, 0, "2024-01-02", 1],
+          ],
+        );
+      } finally {
+        await db.destroy();
+      }
+    }
+  } finally {
+    await rm(folder, { recursive: true, force: true });
+  }
+});

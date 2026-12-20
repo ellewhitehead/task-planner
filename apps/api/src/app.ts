@@ -8,7 +8,8 @@ import { runBackup, type BackupOptions } from "./backup.js";
 import { createJobApp } from "./jobs.js";
 import type { WebSocket } from "ws";
 import * as oidc from "openid-client";
-import { createHash, randomBytes } from "node:crypto";
+import { createHash, randomBytes, randomUUID } from "node:crypto";
+import { nextDate } from "./recurrence.js";
 import { openDatabase } from "./db.js";
 import { registerTestIssuer, testAllowedEmails } from "./test-oidc.js";
 import type { components } from "../../../packages/shared/src/api.js";
@@ -23,6 +24,15 @@ const cookieOptions = {
   sameSite: "lax" as const,
   path: "/",
 };
+function validDate(value: unknown): value is string {
+  if (typeof value !== "string" || !/^\d{4}-\d{2}-\d{2}$/.test(value))
+    return false;
+  const parsed = new Date(value + "T00:00:00Z");
+  return (
+    !Number.isNaN(parsed.valueOf()) &&
+    parsed.toISOString().slice(0, 10) === value
+  );
+}
 const idleSeconds = 7 * 24 * 3600;
 
 export async function createApp(options: {
@@ -334,8 +344,8 @@ export async function createApp(options: {
         reply.clearCookie("session", cookieOptions);
         return reply.code(204).send();
       });
-      const taskQuery = () =>
-        db
+      const taskQuery = (database = db) =>
+        database
           .selectFrom("tasks")
           .leftJoin("users", "users.id", "tasks.completed_by")
           .select([
@@ -343,75 +353,363 @@ export async function createApp(options: {
             "tasks.name",
             "tasks.due_date",
             "tasks.completed_at",
+            "tasks.completed_by",
             "users.name as completed_by_name",
+            "tasks.completion_date",
+            "tasks.skipped_at",
+            "tasks.version",
+            "tasks.series_id",
+            "tasks.repeat_mode",
+            "tasks.repeat_unit",
+            "tasks.repeat_interval",
           ]);
       api.get("/tasks", async () =>
         taskQuery().orderBy("tasks.id", "desc").execute(),
       );
+      api.get("/users", async () =>
+        db
+          .selectFrom("users")
+          .select(["id", "name"])
+          .where("email", "in", [...allowed])
+          .orderBy("name")
+          .execute(),
+      );
       api.post<{ Body: components["schemas"]["NewTask"] }>(
         "/tasks",
-        { schema: { body: contract.components.schemas.NewTask } },
-        async (request, reply) => {
-          const name = request.body.name.trim();
-          if (!name)
-            return reply.code(400).send({ error: "Enter a task name" });
-          const now = new Date().toISOString();
-          const task = await db
-            .insertInto("tasks")
-            .values({
-              name,
-              due_date: request.body.due_date ?? null,
-              created_by: request.user.id,
-              updated_by: request.user.id,
-              created_at: now,
-              updated_at: now,
-              completed_at: null,
-              completed_by: null,
-            })
-            .returning(["id", "name", "due_date", "completed_at"])
-            .executeTakeFirstOrThrow();
-          await notifyTasksChanged();
-          return reply.code(201).send({ ...task, completed_by_name: null });
-        },
-      );
-      api.post<{ Params: { id: string } }>(
-        "/tasks/:id/complete",
         {
           schema: {
-            params: {
-              type: "object",
-              required: ["id"],
-              properties: { id: { type: "string", pattern: "^[0-9]+$" } },
+            body: {
+              ...contract.components.schemas.NewTask,
+              properties: {
+                ...contract.components.schemas.NewTask.properties,
+                recurrence: contract.components.schemas.Recurrence,
+              },
             },
           },
         },
         async (request, reply) => {
-          const id = Number(request.params.id);
-          if (!Number.isSafeInteger(id) || id < 1)
-            return reply.code(400).send({ error: "Invalid task ID" });
+          const name = request.body.name.trim();
+          const due = request.body.due_date ?? null;
+          const recurrence = request.body.recurrence;
+          if (!name || (recurrence && !due))
+            return reply.code(400).send({
+              error: "Enter a task name and first due date for repeating tasks",
+            });
+          if (
+            recurrence &&
+            due &&
+            !nextDate(
+              due,
+              recurrence.interval,
+              recurrence.unit,
+              Number(due.slice(-2)),
+            )
+          )
+            return reply.code(400).send({ error: "Repeat date out of range" });
           const now = new Date().toISOString();
-          const task = await db
-            .updateTable("tasks")
-            .set({
-              completed_at: now,
-              completed_by: request.user.id,
-              updated_at: now,
-              updated_by: request.user.id,
-            })
-            .where("id", "=", id)
-            .where("completed_at", "is", null)
-            .returning(["id", "name", "due_date", "completed_at"])
-            .executeTakeFirst();
-          if (task) {
-            await notifyTasksChanged();
-            return { ...task, completed_by_name: request.user.name };
-          }
-          const existing = await taskQuery()
-            .where("tasks.id", "=", id)
-            .executeTakeFirst();
-          return existing ?? reply.code(404).send({ error: "Task not found" });
+          const created = await db.transaction().execute(async (trx) => {
+            const task = await trx
+              .insertInto("tasks")
+              .values({
+                name,
+                due_date: due,
+                created_by: request.user.id,
+                updated_by: request.user.id,
+                created_at: now,
+                updated_at: now,
+                completed_at: null,
+                completed_by: null,
+                series_id: recurrence ? randomUUID() : null,
+                scheduled_date: recurrence ? due : null,
+                anchor_day: recurrence && due ? Number(due.slice(-2)) : null,
+                repeat_mode: recurrence?.mode ?? null,
+                repeat_interval: recurrence?.interval ?? null,
+                repeat_unit: recurrence?.unit ?? null,
+              })
+              .returning("id")
+              .executeTakeFirstOrThrow();
+            return taskQuery(trx)
+              .where("tasks.id", "=", task.id)
+              .executeTakeFirstOrThrow();
+          });
+          await notifyTasksChanged();
+          return reply.code(201).send(created);
         },
       );
+      for (const action of [
+        "complete",
+        "skip",
+        "reschedule",
+        "correct",
+        "undo",
+      ] as const) {
+        api.post<{ Params: { id: string }; Body: unknown }>(
+          `/tasks/:id/${action}`,
+          {
+            schema: {
+              params: {
+                type: "object",
+                required: ["id"],
+                properties: { id: { type: "string", pattern: "^[0-9]+$" } },
+              },
+              ...(action === "complete"
+                ? {}
+                : {
+                    body:
+                      action === "reschedule"
+                        ? contract.components.schemas.Reschedule
+                        : action === "correct"
+                          ? contract.components.schemas.Completion
+                          : contract.components.schemas.Version,
+                  }),
+            },
+          },
+          async (request, reply) => {
+            const id = Number(request.params.id);
+            if (!Number.isSafeInteger(id) || id < 1)
+              return reply.code(400).send({ error: "Invalid task ID" });
+            const raw = request.body;
+            const body = raw as
+              | Partial<
+                  components["schemas"]["Completion"] &
+                    components["schemas"]["Reschedule"]
+                >
+              | undefined;
+            if (
+              action === "complete" &&
+              raw !== undefined &&
+              (raw === null ||
+                typeof raw !== "object" ||
+                Array.isArray(raw) ||
+                Object.keys(raw).some(
+                  (key) =>
+                    !["version", "completed_by", "completion_date"].includes(
+                      key,
+                    ),
+                ) ||
+                !Number.isSafeInteger(body?.version) ||
+                body!.version! < 0 ||
+                (body?.completed_by !== undefined &&
+                  (!Number.isSafeInteger(body.completed_by) ||
+                    body.completed_by < 1)) ||
+                (body?.completion_date !== undefined &&
+                  !validDate(body.completion_date)))
+            )
+              return reply.code(400).send({ error: "Invalid completion" });
+            const instant = new Date();
+            const now = instant.toISOString();
+            // UTC+14 is the latest possible local calendar date on Earth.
+            const latestDate = new Date(instant.getTime() + 14 * 60 * 60 * 1000)
+              .toISOString()
+              .slice(0, 10);
+            if (body?.completion_date && body.completion_date > latestDate)
+              return reply
+                .code(400)
+                .send({ error: "Completion date cannot be in the future" });
+            const result = await db.transaction().execute(async (trx) => {
+              const task = await trx
+                .selectFrom("tasks")
+                .selectAll()
+                .where("id", "=", id)
+                .executeTakeFirst();
+              if (!task) return 404;
+              const date =
+                body?.completion_date ??
+                (action === "correct"
+                  ? task.completion_date!
+                  : now.slice(0, 10));
+              const resolved =
+                task.completed_at !== null || task.skipped_at !== null;
+              const person =
+                body?.completed_by ??
+                (action === "correct" ? task.completed_by! : request.user.id);
+              // Only a matching explicit retry may reuse the existing completion.
+              if (action === "complete" && task.completed_at) {
+                if (
+                  (body === undefined && task.series_id === null) ||
+                  (body?.version === task.version - 1 &&
+                    date === task.completion_date &&
+                    person === task.completed_by)
+                )
+                  return taskQuery(trx)
+                    .where("tasks.id", "=", id)
+                    .executeTakeFirstOrThrow();
+                return 409;
+              }
+              if (
+                body?.version !== undefined
+                  ? body.version !== task.version
+                  : task.version !== 0 || task.series_id !== null
+              )
+                return 409;
+              if (
+                (action === "complete" ||
+                  action === "skip" ||
+                  action === "reschedule") &&
+                resolved
+              )
+                return 409;
+              if (action === "skip" && !task.series_id) return 409;
+              if (action === "reschedule" && task.series_id && !body?.due_date)
+                return 409;
+              if (action === "correct" && !task.completed_at) return 409;
+              if (action === "undo" && !resolved) return 409;
+              if (
+                action === "complete" ||
+                (action === "correct" && body?.completed_by !== undefined)
+              ) {
+                const user = await trx
+                  .selectFrom("users")
+                  .select("id")
+                  .where("id", "=", person)
+                  .where("email", "in", [...allowed])
+                  .executeTakeFirst();
+                if (!user) return 400;
+              }
+              const successor =
+                task.series_id && (action === "undo" || action === "correct")
+                  ? await trx
+                      .selectFrom("tasks")
+                      .selectAll()
+                      .where("previous_id", "=", id)
+                      .executeTakeFirst()
+                  : null;
+              if (
+                task.series_id &&
+                (action === "undo" ||
+                  (action === "correct" &&
+                    task.repeat_mode === "after_completion" &&
+                    date !== task.completion_date)) &&
+                (!successor ||
+                  successor.completed_at ||
+                  successor.skipped_at ||
+                  successor.due_date !== successor.scheduled_date)
+              )
+                return 409;
+              const audit = {
+                version: task.version + 1,
+                updated_at: now,
+                updated_by: request.user.id,
+              };
+              if (action === "reschedule") {
+                await trx
+                  .updateTable("tasks")
+                  .set({ ...audit, due_date: body?.due_date ?? null })
+                  .where("id", "=", id)
+                  .execute();
+              } else if (action === "undo") {
+                if (successor)
+                  await trx
+                    .deleteFrom("tasks")
+                    .where("id", "=", successor.id)
+                    .execute();
+                await trx
+                  .updateTable("tasks")
+                  .set({
+                    ...audit,
+                    completed_at: null,
+                    completed_by: null,
+                    completion_date: null,
+                    skipped_at: null,
+                  })
+                  .where("id", "=", id)
+                  .execute();
+              } else {
+                const completion = action !== "skip";
+                let next: string | null = null;
+                let anchor = task.anchor_day;
+                if (
+                  task.series_id &&
+                  task.repeat_interval &&
+                  task.repeat_unit &&
+                  task.scheduled_date &&
+                  task.anchor_day
+                ) {
+                  const resetsAnchor =
+                    task.repeat_mode === "after_completion" && completion;
+                  const basis = resetsAnchor ? date : task.scheduled_date;
+                  anchor = resetsAnchor
+                    ? Number(date.slice(-2))
+                    : task.anchor_day;
+                  next = nextDate(
+                    basis,
+                    task.repeat_interval,
+                    task.repeat_unit,
+                    anchor,
+                  );
+                  if (next === null) return 400;
+                }
+                await trx
+                  .updateTable("tasks")
+                  .set({
+                    ...audit,
+                    ...(completion
+                      ? {
+                          completed_at: task.completed_at ?? now,
+                          completion_date: date,
+                          completed_by: person,
+                        }
+                      : { skipped_at: now }),
+                  })
+                  .where("id", "=", id)
+                  .execute();
+                if (action === "correct") {
+                  if (
+                    successor &&
+                    task.repeat_mode === "after_completion" &&
+                    date !== task.completion_date
+                  )
+                    await trx
+                      .updateTable("tasks")
+                      .set({
+                        due_date: next,
+                        scheduled_date: next,
+                        anchor_day: anchor,
+                        updated_at: now,
+                        updated_by: request.user.id,
+                        version: successor.version + 1,
+                      })
+                      .where("id", "=", successor.id)
+                      .execute();
+                } else if (next) {
+                  await trx
+                    .insertInto("tasks")
+                    .values({
+                      name: task.name,
+                      due_date: next,
+                      scheduled_date: next,
+                      previous_id: id,
+                      series_id: task.series_id,
+                      repeat_mode: task.repeat_mode,
+                      repeat_unit: task.repeat_unit,
+                      repeat_interval: task.repeat_interval,
+                      anchor_day: anchor,
+                      created_at: now,
+                      updated_at: now,
+                      created_by: request.user.id,
+                      updated_by: request.user.id,
+                    })
+                    .execute();
+                }
+              }
+              return taskQuery(trx)
+                .where("tasks.id", "=", id)
+                .executeTakeFirstOrThrow();
+            });
+            if (typeof result === "number")
+              return reply.code(result).send({
+                error:
+                  result === 409
+                    ? "Task changed or action is no longer available"
+                    : result === 404
+                      ? "Task not found"
+                      : "Invalid task change",
+              });
+            await notifyTasksChanged();
+            return result;
+          },
+        );
+      }
     },
     { prefix: "/api" },
   );

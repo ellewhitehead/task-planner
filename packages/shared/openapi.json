@@ -1,7 +1,14 @@
 {
   "openapi": "3.0.3",
-  "info": { "title": "Household Maintenance API", "version": "0.1.0" },
-  "security": [{ "session": [] }],
+  "info": {
+    "title": "Household Maintenance API",
+    "version": "0.1.0"
+  },
+  "security": [
+    {
+      "session": []
+    }
+  ],
   "paths": {
     "/api/me": {
       "get": {
@@ -10,11 +17,15 @@
             "description": "Signed-in user",
             "content": {
               "application/json": {
-                "schema": { "$ref": "#/components/schemas/User" }
+                "schema": {
+                  "$ref": "#/components/schemas/User"
+                }
               }
             }
           },
-          "401": { "description": "Sign-in required" }
+          "401": {
+            "description": "Sign-in required"
+          }
         }
       }
     },
@@ -27,7 +38,9 @@
               "application/json": {
                 "schema": {
                   "type": "array",
-                  "items": { "$ref": "#/components/schemas/Task" }
+                  "items": {
+                    "$ref": "#/components/schemas/Task"
+                  }
                 }
               }
             }
@@ -39,7 +52,9 @@
           "required": true,
           "content": {
             "application/json": {
-              "schema": { "$ref": "#/components/schemas/NewTask" }
+              "schema": {
+                "$ref": "#/components/schemas/NewTask"
+              }
             }
           }
         },
@@ -48,7 +63,9 @@
             "description": "Created task",
             "content": {
               "application/json": {
-                "schema": { "$ref": "#/components/schemas/Task" }
+                "schema": {
+                  "$ref": "#/components/schemas/Task"
+                }
               }
             }
           }
@@ -74,29 +91,254 @@
             "description": "Completed task",
             "content": {
               "application/json": {
-                "schema": { "$ref": "#/components/schemas/Task" }
+                "schema": {
+                  "$ref": "#/components/schemas/Task"
+                }
               }
             }
           },
-          "404": { "description": "Task not found" }
+          "404": {
+            "description": "Task not found"
+          },
+          "409": {
+            "description": "Stale or invalid change"
+          }
+        },
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/Completion"
+              }
+            }
+          }
         }
       }
     },
     "/api/logout": {
-      "post": { "responses": { "204": { "description": "Signed out" } } }
+      "post": {
+        "responses": {
+          "204": {
+            "description": "Signed out"
+          }
+        }
+      }
+    },
+    "/api/tasks/{id}/skip": {
+      "post": {
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 9007199254740991
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/Version"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Updated occurrence",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Task"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Task not found"
+          },
+          "409": {
+            "description": "Stale or invalid change"
+          }
+        }
+      }
+    },
+    "/api/tasks/{id}/reschedule": {
+      "post": {
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 9007199254740991
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/Reschedule"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Updated occurrence",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Task"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Task not found"
+          },
+          "409": {
+            "description": "Stale or invalid change"
+          }
+        }
+      }
+    },
+    "/api/tasks/{id}/correct": {
+      "post": {
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 9007199254740991
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/Completion"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Updated occurrence",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Task"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Task not found"
+          },
+          "409": {
+            "description": "Stale or invalid change"
+          }
+        }
+      }
+    },
+    "/api/tasks/{id}/undo": {
+      "post": {
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 9007199254740991
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/Version"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Updated occurrence",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Task"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Task not found"
+          },
+          "409": {
+            "description": "Stale or invalid change"
+          }
+        }
+      }
+    },
+    "/api/users": {
+      "get": {
+        "responses": {
+          "200": {
+            "description": "Household users",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/User"
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
     }
   },
   "components": {
     "securitySchemes": {
-      "session": { "type": "apiKey", "in": "cookie", "name": "session" }
+      "session": {
+        "type": "apiKey",
+        "in": "cookie",
+        "name": "session"
+      }
     },
     "schemas": {
       "User": {
         "type": "object",
         "required": ["id", "name"],
         "properties": {
-          "id": { "type": "integer" },
-          "name": { "type": "string" }
+          "id": {
+            "type": "integer"
+          },
+          "name": {
+            "type": "string"
+          }
         }
       },
       "NewTask": {
@@ -104,8 +346,19 @@
         "additionalProperties": false,
         "required": ["name"],
         "properties": {
-          "name": { "type": "string", "minLength": 1, "maxLength": 200 },
-          "due_date": { "type": "string", "format": "date", "nullable": true }
+          "name": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 200
+          },
+          "due_date": {
+            "type": "string",
+            "format": "date",
+            "nullable": true
+          },
+          "recurrence": {
+            "$ref": "#/components/schemas/Recurrence"
+          }
         }
       },
       "Task": {
@@ -115,18 +368,144 @@
           "name",
           "due_date",
           "completed_at",
-          "completed_by_name"
+          "completed_by_name",
+          "series_id",
+          "repeat_mode",
+          "repeat_unit",
+          "repeat_interval",
+          "version",
+          "skipped_at",
+          "completion_date",
+          "completed_by"
         ],
         "properties": {
-          "id": { "type": "integer" },
-          "name": { "type": "string" },
-          "due_date": { "type": "string", "format": "date", "nullable": true },
+          "id": {
+            "type": "integer"
+          },
+          "name": {
+            "type": "string"
+          },
+          "due_date": {
+            "type": "string",
+            "format": "date",
+            "nullable": true
+          },
           "completed_at": {
             "type": "string",
             "format": "date-time",
             "nullable": true
           },
-          "completed_by_name": { "type": "string", "nullable": true }
+          "completed_by_name": {
+            "type": "string",
+            "nullable": true
+          },
+          "series_id": {
+            "type": "string",
+            "nullable": true
+          },
+          "repeat_mode": {
+            "type": "string",
+            "enum": ["fixed", "after_completion"],
+            "nullable": true
+          },
+          "repeat_unit": {
+            "type": "string",
+            "enum": ["days", "weeks", "months"],
+            "nullable": true
+          },
+          "repeat_interval": {
+            "type": "integer",
+            "nullable": true
+          },
+          "version": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 9007199254740991
+          },
+          "skipped_at": {
+            "type": "string",
+            "format": "date-time",
+            "nullable": true
+          },
+          "completion_date": {
+            "type": "string",
+            "format": "date",
+            "nullable": true
+          },
+          "completed_by": {
+            "type": "integer",
+            "nullable": true
+          }
+        }
+      },
+      "Recurrence": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["mode", "unit", "interval"],
+        "properties": {
+          "mode": {
+            "type": "string",
+            "enum": ["fixed", "after_completion"]
+          },
+          "unit": {
+            "type": "string",
+            "enum": ["days", "weeks", "months"]
+          },
+          "interval": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 365
+          }
+        }
+      },
+      "Completion": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["version"],
+        "properties": {
+          "version": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 9007199254740991
+          },
+          "completed_by": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 9007199254740991
+          },
+          "completion_date": {
+            "type": "string",
+            "format": "date"
+          }
+        }
+      },
+      "Version": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["version"],
+        "properties": {
+          "version": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 9007199254740991
+          }
+        }
+      },
+      "Reschedule": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["version", "due_date"],
+        "properties": {
+          "version": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 9007199254740991
+          },
+          "due_date": {
+            "type": "string",
+            "format": "date",
+            "nullable": true
+          }
         }
       }
     }

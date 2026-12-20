@@ -2,7 +2,7 @@ import Database from "better-sqlite3";
 import { existsSync } from "node:fs";
 import { randomUUID } from "node:crypto";
 import { writeSnapshot, type BackupOptions } from "./backup.js";
-import { Kysely, Migrator, SqliteDialect, type Generated } from "kysely";
+import { Kysely, Migrator, SqliteDialect, sql, type Generated } from "kysely";
 
 interface Schema {
   users: {
@@ -22,6 +22,16 @@ interface Schema {
     updated_at: string;
     completed_by: number | null;
     completed_at: string | null;
+    completion_date: string | null;
+    skipped_at: string | null;
+    version: Generated<number>;
+    series_id: string | null;
+    previous_id: number | null;
+    repeat_mode: "fixed" | "after_completion" | null;
+    repeat_unit: "days" | "weeks" | "months" | null;
+    repeat_interval: number | null;
+    scheduled_date: string | null;
+    anchor_day: number | null;
   };
 }
 
@@ -78,6 +88,63 @@ export async function openDatabase(filename: string, backup?: BackupOptions) {
                 )
                 .addColumn("completed_at", "text")
                 .execute();
+            },
+          },
+          "002_recurrence": {
+            async up(db) {
+              await db.schema
+                .alterTable("tasks")
+                .addColumn("completion_date", "text")
+                .execute();
+              await db.schema
+                .alterTable("tasks")
+                .addColumn("skipped_at", "text")
+                .execute();
+              await db.schema
+                .alterTable("tasks")
+                .addColumn("version", "integer", (c) =>
+                  c.notNull().defaultTo(0),
+                )
+                .execute();
+              await db.schema
+                .alterTable("tasks")
+                .addColumn("series_id", "text")
+                .execute();
+              await db.schema
+                .alterTable("tasks")
+                .addColumn("previous_id", "integer", (c) =>
+                  c.references("tasks.id"),
+                )
+                .execute();
+              await db.schema
+                .alterTable("tasks")
+                .addColumn("repeat_mode", "text")
+                .execute();
+              await db.schema
+                .alterTable("tasks")
+                .addColumn("repeat_unit", "text")
+                .execute();
+              await db.schema
+                .alterTable("tasks")
+                .addColumn("repeat_interval", "integer")
+                .execute();
+              await db.schema
+                .alterTable("tasks")
+                .addColumn("scheduled_date", "text")
+                .execute();
+              await db.schema
+                .alterTable("tasks")
+                .addColumn("anchor_day", "integer")
+                .execute();
+              await sql`update tasks set completion_date = substr(completed_at, 1, 10) where completed_at is not null`.execute(
+                db,
+              );
+              await sql`create unique index unique_successor on tasks(previous_id)`.execute(
+                db,
+              );
+              await sql`create unique index one_outstanding_occurrence on tasks(series_id) where completed_at is null and skipped_at is null`.execute(
+                db,
+              );
             },
           },
         };

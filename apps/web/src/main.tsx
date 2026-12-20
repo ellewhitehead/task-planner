@@ -5,15 +5,28 @@ import { groupOutstandingTasks, localDate } from "./task-groups";
 import "./styles.css";
 
 type User = components["schemas"]["User"];
+type Recurrence = components["schemas"]["Recurrence"];
 type Task = components["schemas"]["Task"];
+
+class ApiError extends Error {
+  constructor(
+    readonly status: number,
+    message: string,
+  ) {
+    super(message);
+  }
+}
 
 async function api<T>(path: string, init?: RequestInit): Promise<T> {
   const response = await fetch(`/api${path}`, init);
   if (!response.ok)
-    throw new Error(
+    throw new ApiError(
+      response.status,
       response.status === 401
         ? "Sign in required"
-        : "Something went wrong. Please try again.",
+        : response.status === 409
+          ? "This task has changed or the action is no longer available. Check the latest task list."
+          : "Something went wrong. Please try again.",
     );
   return response.status === 204
     ? (undefined as T)
@@ -34,6 +47,16 @@ function App() {
   const [tasks, setTasks] = useState<Task[]>([]);
   const [name, setName] = useState("");
   const [date, setDate] = useState("");
+  const [mode, setMode] = useState<Recurrence["mode"] | "">("");
+  const [unit, setUnit] = useState<Recurrence["unit"]>("weeks");
+  const [interval, setIntervalValue] = useState(1);
+  const [users, setUsers] = useState<User[]>([]);
+  const [editing, setEditing] = useState<{
+    task: Task;
+    action: "complete" | "correct" | "reschedule";
+  } | null>(null);
+  const [actualDate, setActualDate] = useState("");
+  const [actualPerson, setActualPerson] = useState(0);
   const [today, setToday] = useState(localDate);
   const [busy, setBusy] = useState(false);
   const [revision, setRevision] = useState(0);
@@ -51,6 +74,7 @@ function App() {
       try {
         setUser(await api<User>("/me"));
         setTasks(await api<Task[]>("/tasks"));
+        setUsers(await api<User[]>("/users"));
       } catch (err) {
         if (err instanceof Error && err.message !== "Sign in required")
           setError(err.message);
@@ -113,6 +137,7 @@ function App() {
         });
         if (!controller.signal.aborted) {
           setTasks(latest);
+          setUsers(await api<User[]>("/users", { signal: controller.signal }));
           setSyncError(false);
         }
       } catch (err) {
@@ -140,32 +165,68 @@ function App() {
       const task = await api<Task>("/tasks", {
         method: "POST",
         headers: { "content-type": "application/json" },
-        body: JSON.stringify({ name: name.trim(), due_date: date || null }),
+        body: JSON.stringify({
+          name: name.trim(),
+          due_date: date || null,
+          ...(mode ? { recurrence: { mode, unit, interval } } : {}),
+        }),
       });
       setTasks((current) => [task, ...current]);
       setName("");
       setDate("");
+      setMode("");
     } catch (err) {
       setError(err instanceof Error ? err.message : "Could not add task.");
     } finally {
       setBusy(false);
     }
   }
-  async function complete(task: Task) {
+  async function changeTask(
+    task: Task,
+    action: "complete" | "correct" | "reschedule" | "skip" | "undo",
+    details: {
+      completion_date?: string;
+      completed_by?: number;
+      due_date?: string | null;
+    } = {},
+  ) {
     setBusy(true);
     setError("");
     try {
-      const completed = await api<Task>(`/tasks/${task.id}/complete`, {
+      await api<Task>(`/tasks/${task.id}/${action}`, {
         method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ version: task.version, ...details }),
       });
-      setTasks((current) =>
-        current.map((item) => (item.id === completed.id ? completed : item)),
-      );
+      setEditing(null);
+      setTasks(await api<Task[]>("/tasks"));
     } catch (err) {
-      setError(err instanceof Error ? err.message : "Could not complete task.");
+      setError(err instanceof Error ? err.message : "Could not update task.");
+      if (err instanceof ApiError && err.status === 409) setEditing(null);
+      setRevision((current) => current + 1);
     } finally {
       setBusy(false);
     }
+  }
+  function edit(task: Task, action: "complete" | "correct" | "reschedule") {
+    setEditing({ task, action });
+    setActualDate(
+      action === "reschedule"
+        ? (task.due_date ?? "")
+        : (task.completion_date ?? today),
+    );
+    setActualPerson(task.completed_by ?? user!.id);
+  }
+  function saveEdit(event: FormEvent) {
+    event.preventDefault();
+    if (!editing) return;
+    void changeTask(
+      editing.task,
+      editing.action,
+      editing.action === "reschedule"
+        ? { due_date: actualDate || null }
+        : { completion_date: actualDate, completed_by: actualPerson },
+    );
   }
   async function logout() {
     setBusy(true);
@@ -185,7 +246,13 @@ function App() {
     (count, group) => count + group.tasks.length,
     0,
   );
-  const completed = tasks.filter((task) => task.completed_at);
+  const completed = tasks
+    .filter((task) => task.completed_at || task.skipped_at)
+    .sort((a, b) =>
+      (b.completed_at ?? b.skipped_at!).localeCompare(
+        a.completed_at ?? a.skipped_at!,
+      ),
+    );
   return (
     <>
       <header>
@@ -246,13 +313,54 @@ function App() {
                   />
                 </label>
                 <label>
-                  Due date <span className="optional">(optional)</span>
+                  Due date{" "}
+                  {!mode && <span className="optional">(optional)</span>}
                   <input
                     type="date"
+                    required={!!mode}
                     value={date}
                     onChange={(e) => setDate(e.target.value)}
                   />
                 </label>
+                <label>
+                  Repeat
+                  <select
+                    value={mode}
+                    onChange={(e) => setMode(e.target.value as typeof mode)}
+                  >
+                    <option value="">Does not repeat</option>
+                    <option value="fixed">Fixed schedule</option>
+                    <option value="after_completion">After completion</option>
+                  </select>
+                </label>
+                {mode && (
+                  <>
+                    <label>
+                      Every{" "}
+                      <input
+                        type="number"
+                        min={1}
+                        max={365}
+                        required
+                        value={interval}
+                        onChange={(e) =>
+                          setIntervalValue(Number(e.target.value))
+                        }
+                      />
+                    </label>
+                    <label>
+                      Period{" "}
+                      <select
+                        value={unit}
+                        onChange={(e) => setUnit(e.target.value as typeof unit)}
+                      >
+                        <option value="days">Days</option>
+                        <option value="weeks">Weeks</option>
+                        <option value="months">Months</option>
+                      </select>
+                    </label>
+                  </>
+                )}
                 <button
                   className="primary"
                   disabled={busy || !name.trim()}
@@ -262,6 +370,62 @@ function App() {
                 </button>
               </form>
             </section>
+            {editing && (
+              <section className="panel edit-panel" aria-label="Update task">
+                <h2>
+                  {editing.action === "reschedule"
+                    ? "Reschedule"
+                    : editing.action === "correct"
+                      ? "Correct completion"
+                      : "Complete"}{" "}
+                  {editing.task.name}
+                </h2>
+                <form onSubmit={saveEdit}>
+                  <label>
+                    {editing.action === "reschedule"
+                      ? "New due date"
+                      : "Completion date"}
+                    <input
+                      type="date"
+                      required={
+                        editing.action !== "reschedule" ||
+                        !!editing.task.series_id
+                      }
+                      max={editing.action === "reschedule" ? undefined : today}
+                      value={actualDate}
+                      onChange={(e) => setActualDate(e.target.value)}
+                    />
+                  </label>
+                  {editing.action !== "reschedule" && (
+                    <label>
+                      Completed by
+                      <select
+                        value={actualPerson}
+                        onChange={(e) =>
+                          setActualPerson(Number(e.target.value))
+                        }
+                      >
+                        {users.map((person) => (
+                          <option key={person.id} value={person.id}>
+                            {person.name}
+                          </option>
+                        ))}
+                      </select>
+                    </label>
+                  )}
+                  <button className="primary" disabled={busy}>
+                    Save
+                  </button>
+                  <button
+                    type="button"
+                    className="quiet"
+                    onClick={() => setEditing(null)}
+                  >
+                    Cancel
+                  </button>
+                </form>
+              </section>
+            )}
             <section className="task-section">
               <div className="section-heading">
                 <h2>Outstanding</h2>
@@ -284,13 +448,53 @@ function App() {
                               className="check"
                               aria-label={`Complete ${task.name}`}
                               disabled={busy}
-                              onClick={() => void complete(task)}
+                              onClick={() =>
+                                void changeTask(task, "complete", {
+                                  completion_date: today,
+                                })
+                              }
                             />
                             <div>
                               <strong>{task.name}</strong>
                               {task.due_date && (
                                 <small>Due {displayDate(task.due_date)}</small>
                               )}
+                              {task.series_id && (
+                                <small>
+                                  Every {task.repeat_interval}{" "}
+                                  {task.repeat_unit} ·{" "}
+                                  {task.repeat_mode === "fixed"
+                                    ? "Fixed schedule"
+                                    : "After completion"}
+                                </small>
+                              )}
+                              <div className="task-actions">
+                                <button
+                                  className="quiet"
+                                  disabled={busy}
+                                  onClick={() => edit(task, "complete")}
+                                >
+                                  Complete with details
+                                </button>
+                                <button
+                                  className="quiet"
+                                  disabled={busy}
+                                  onClick={() => edit(task, "reschedule")}
+                                >
+                                  Reschedule
+                                </button>
+                                {task.series_id && (
+                                  <button
+                                    className="quiet"
+                                    disabled={busy}
+                                    onClick={() =>
+                                      void changeTask(task, "skip")
+                                    }
+                                  >
+                                    Skip
+                                  </button>
+                                )}
+                              </div>
                             </div>
                           </li>
                         ))}
@@ -304,22 +508,42 @@ function App() {
             {completed.length > 0 && (
               <section className="task-section">
                 <div className="section-heading">
-                  <h2>Completed</h2>
+                  <h2>History</h2>
                   <span className="count">{completed.length}</span>
                 </div>
                 <ul className="task-list completed">
                   {completed.map((task) => (
                     <li key={task.id}>
                       <span className="check done" aria-hidden="true">
-                        ✓
+                        {task.skipped_at ? "–" : "✓"}
                       </span>
                       <div>
                         <strong>{task.name}</strong>
                         <small>
-                          Completed {displayDate(task.completed_at!)}
+                          {task.skipped_at
+                            ? `Skipped ${displayDate(task.skipped_at)}`
+                            : `Completed ${displayDate(task.completion_date ?? task.completed_at!)}`}
                           {task.completed_by_name &&
                             ` by ${task.completed_by_name}`}
                         </small>
+                        <div className="task-actions">
+                          {task.completed_at && (
+                            <button
+                              className="quiet"
+                              disabled={busy}
+                              onClick={() => edit(task, "correct")}
+                            >
+                              Correct
+                            </button>
+                          )}
+                          <button
+                            className="quiet"
+                            disabled={busy}
+                            onClick={() => void changeTask(task, "undo")}
+                          >
+                            Undo
+                          </button>
+                        </div>
                       </div>
                     </li>
                   ))}

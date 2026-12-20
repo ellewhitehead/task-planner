@@ -15,7 +15,7 @@ export function groupOutstandingTasks(tasks: Task[], today: string) {
   const undated: Task[] = [];
 
   for (const task of tasks) {
-    if (task.completed_at) continue;
+    if (task.completed_at || task.skipped_at) continue;
     if (!task.due_date) undated.push(task);
     else if (task.due_date < today) overdue.push(task);
     else if (task.due_date === today) dueToday.push(task);

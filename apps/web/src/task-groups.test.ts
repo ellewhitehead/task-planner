@@ -13,6 +13,14 @@ function task(
     due_date,
     completed_at,
     completed_by_name: null,
+    series_id: null,
+    repeat_mode: null,
+    repeat_unit: null,
+    repeat_interval: null,
+    version: 0,
+    skipped_at: null,
+    completion_date: null,
+    completed_by: null,
   };
 }
 
