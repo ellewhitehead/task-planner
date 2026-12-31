@@ -636,3 +636,346 @@ test("a changed name reaches the other browser", async ({
     await second.close();
   }
 });
+
+/** Makes a change directly through the API, as the person signed in on the page. */
+async function send(page: Page, path: string, data: object) {
+  const response = await page.request.post(`/api${path}`, {
+    headers: { origin: new URL(page.url()).origin },
+    data,
+  });
+  expect(response.ok(), await response.text()).toBe(true);
+  return (await response.json()) as { id: number };
+}
+
+function taskRow(page: Page, name: string) {
+  return page.getByRole("listitem").filter({ hasText: name });
+}
+
+async function chooseOption(page: Page, name: string, option: string) {
+  const row = taskRow(page, name);
+  await row.getByRole("button", { name: `Options for ${name}` }).click();
+  await row.getByRole("button", { name: option, exact: true }).click();
+}
+
+test.describe("around midnight", () => {
+  test.use({ timezoneId: "Europe/London" });
+
+  test("completing a task just after midnight records the new day", async ({
+    page,
+  }) => {
+    // In summer time, so the date in UTC is still the day before.
+    await page.clock.install({ time: new Date("2025-06-30T22:50:00Z") });
+    await signIn(page, "Demo user 1");
+    const names = ["One click", "With details"].map(
+      (name) => `${name} ${Date.now()}`,
+    );
+    for (const name of names) await send(page, "/tasks", { name });
+    for (const name of names) await expect(taskRow(page, name)).toBeVisible();
+    // Time passes without running the page's timers.
+    await page.clock.pauseAt(new Date("2025-06-30T22:59:30Z"));
+    await page.clock.setSystemTime(new Date("2025-06-30T23:00:10Z"));
+
+    await page.getByRole("button", { name: `Complete ${names[0]}` }).click();
+    const completed = page.locator(".completed").getByRole("listitem");
+    await expect(completed.filter({ hasText: names[0] })).toContainText(
+      "Completed 1 Jul 2025",
+    );
+    await page.clock.setSystemTime(new Date("2025-07-01T23:00:10Z"));
+    await chooseOption(page, names[1], "Complete with details");
+    const dialog = page.getByRole("dialog");
+    await expect(dialog.getByLabel("Completion date")).toHaveValue(
+      "2025-07-02",
+    );
+    await dialog.getByRole("button", { name: "Save" }).click();
+    await expect(dialog).toHaveCount(0);
+    await expect(completed.filter({ hasText: names[1] })).toContainText(
+      "Completed 2 Jul 2025",
+    );
+  });
+});
+
+test("a dialog can't be left while its change is being saved", async ({
+  page,
+}) => {
+  await signIn(page, "Demo user 1");
+  const name = `Slow save ${Date.now()}`;
+  await send(page, "/tasks", { name });
+  let fail = () => {};
+  const held = new Promise<void>((resolve) => (fail = resolve));
+  await page.route("**/api/tasks/*/reschedule", async (route) => {
+    await held;
+    await route.fulfill({ status: 500 });
+  });
+  await chooseOption(page, name, "Reschedule");
+  const dialog = page.getByRole("dialog");
+  await dialog.getByRole("button", { name: "Save" }).click();
+  await expect(dialog.getByRole("button", { name: "Cancel" })).toBeDisabled();
+  for (let press = 0; press < 4; press++) {
+    await page.keyboard.press("Escape");
+    await page.waitForTimeout(50);
+  }
+  await expect(dialog).toBeVisible();
+  fail();
+  await expect(dialog.getByRole("alert")).toContainText("went wrong");
+  await expect(dialog.getByRole("button", { name: "Cancel" })).toBeEnabled();
+  await page.keyboard.press("Escape");
+  await expect(dialog).toHaveCount(0);
+  await expect(page.getByRole("alert")).toHaveCount(0);
+  await expect(taskRow(page, name)).toBeVisible();
+});
+
+test("focus follows the suggestion editor and hidden suggestions", async ({
+  page,
+}) => {
+  await signIn(page, "Demo user 1");
+  const [first, second, third] = ["A", "B", "C"].map(
+    (letter) => `Focus ${letter} ${Date.now()}`,
+  );
+  for (const name of [first, second, third])
+    await send(page, "/suggestions", { name });
+  await page.getByRole("button", { name: "Add task", exact: true }).click();
+  await page.getByText("Suggested tasks", { exact: true }).click();
+  const button = (name: string, action: string) =>
+    page
+      .locator(".suggestion-list")
+      .getByRole("listitem")
+      .filter({ hasText: name })
+      .getByRole("button", { name: action, exact: true });
+  const form = page.getByRole("form", { name: "Edit suggestion" });
+  const input = form.getByLabel("Suggestion name");
+
+  await button(second, "Edit").click();
+  await expect(input).toBeFocused();
+  await expect(input).toBeInViewport();
+  await button(third, "Edit").click();
+  await expect(input).toHaveValue(third);
+  await expect(input).toBeFocused();
+  await form.getByRole("button", { name: "Cancel" }).click();
+  await expect(button(third, "Edit")).toBeFocused();
+  await button(second, "Edit").click();
+  await form.getByRole("button", { name: "Save suggestion" }).click();
+  await expect(form).toHaveCount(0);
+  await expect(button(second, "Edit")).toBeFocused();
+
+  // A hidden suggestion moves to another list, so its neighbour takes over.
+  await button(second, "Hide").click();
+  await expect(button(third, "Edit")).toBeFocused();
+  await page.route("**/api/suggestions/*", (route) =>
+    route.fulfill({ status: 500 }),
+  );
+  await button(first, "Hide").click();
+  await expect(page.getByRole("alert")).toContainText("went wrong");
+  await expect(button(first, "Hide")).toBeFocused();
+
+  const add = page.getByRole("button", { name: "Add custom suggestion" });
+  await add.click();
+  const added = page.getByRole("form", { name: "New suggestion" });
+  await expect(added.getByLabel("Suggestion name")).toBeFocused();
+  await added.getByRole("button", { name: "Cancel" }).click();
+  await expect(add).toBeFocused();
+});
+
+test("an undo that the next occurrence prevents says why, until the view is chosen again", async ({
+  page,
+}) => {
+  await signIn(page, "Demo user 1");
+  const name = `Blocked undo ${Date.now()}`;
+  await send(page, "/tasks", {
+    name,
+    due_date: "2024-01-01",
+    recurrence: { mode: "after_completion", unit: "weeks", interval: 1 },
+  });
+  await page.getByRole("button", { name: `Complete ${name}` }).click();
+  const choose = async (list: string, option: string) => {
+    const row = page.locator(list).getByRole("listitem");
+    await row
+      .getByRole("button", { name: `Options for ${name}`, exact: true })
+      .click();
+    await row.getByRole("button", { name: option, exact: true }).click();
+  };
+  await choose(".task-group", "Claim");
+  await expect(
+    page.locator(".task-group").getByRole("listitem").filter({ hasText: name }),
+  ).toContainText("Claimed by");
+  const alert = page.getByRole("alert");
+  await choose(".completed", "Undo");
+  await expect(alert).toContainText("The next occurrence has since been");
+  await page.getByRole("button", { name: "Tasks", exact: true }).click();
+  await expect(alert).toHaveCount(0);
+
+  // The dialog stays open, with what was entered.
+  await choose(".completed", "Correct");
+  const dialog = page.getByRole("dialog");
+  await dialog.getByLabel("Completion date").fill("2024-01-02");
+  await dialog.getByRole("button", { name: "Save" }).click();
+  await expect(dialog.getByRole("alert")).toContainText("The next occurrence");
+  await expect(dialog.getByLabel("Completion date")).toHaveValue("2024-01-02");
+  await dialog.getByRole("button", { name: "Cancel" }).click();
+  await choose(".task-group", "Release");
+  await choose(".completed", "Undo");
+  await expect(page.locator(".completed").getByText(name)).toHaveCount(0);
+});
+
+test("errors are readable, and go when the current view is chosen again", async ({
+  page,
+}) => {
+  await signIn(page, "Demo user 1");
+  await page.getByRole("button", { name: "Add task", exact: true }).click();
+  await page.route("**/api/tasks", (route) =>
+    route.request().method() === "POST" ? route.abort() : route.fallback(),
+  );
+  const input = page.getByLabel("Task name");
+  await input.fill("Never saved");
+  await page.getByRole("button", { name: "Create task", exact: true }).click();
+  const alert = page.getByRole("alert");
+  await expect(alert).toHaveText(
+    "The app can’t be reached. Check your connection and try again.",
+  );
+  await page.getByRole("button", { name: "Add task", exact: true }).click();
+  await expect(alert).toHaveCount(0);
+  await expect(input).toHaveValue("Never saved");
+});
+
+test("numbers can be cleared and retyped, and years have four digits", async ({
+  page,
+}) => {
+  await signIn(page, "Demo user 1");
+  const tooLate = (label: string) =>
+    page.getByLabel(label).evaluate((input: HTMLInputElement) => {
+      const probe = input.cloneNode() as HTMLInputElement;
+      probe.value = "10000-01-01";
+      return probe.validity.rangeOverflow;
+    });
+  const name = `Every few weeks ${Date.now()}`;
+  await page.getByRole("button", { name: "Add task", exact: true }).click();
+  await page.getByLabel("Task name").fill(name);
+  expect(await tooLate("Due date")).toBe(true);
+  await page.getByLabel("Due date").fill("2024-01-01");
+  await page
+    .getByRole("combobox", { name: "Repeat", exact: true })
+    .selectOption("fixed");
+
+  await page.getByText("Suggested tasks", { exact: true }).click();
+  await page.getByRole("button", { name: "Add custom suggestion" }).click();
+  const editor = page.getByRole("form", { name: "New suggestion" });
+  await editor.getByLabel("Suggestion name").fill(name);
+  await editor.getByLabel("Suggested repeat").selectOption("fixed");
+  const task = page.getByRole("region", { name: "Add task form" });
+  for (const form of [editor, task]) {
+    const every = form.getByRole("spinbutton", { name: "Every" });
+    await every.press("Backspace");
+    await expect(every).toHaveValue("");
+    await every.pressSequentially("3");
+    await expect(every).toHaveValue("3");
+  }
+  await editor.getByRole("button", { name: "Save suggestion" }).click();
+  await expect(
+    page.locator(".suggestion-list").getByRole("listitem").filter({
+      hasText: name,
+    }),
+  ).toContainText("Every 3 weeks");
+  await page.getByRole("button", { name: "Create task", exact: true }).click();
+  await expect(taskRow(page, name)).toContainText("Every 3 weeks");
+  await chooseOption(page, name, "Reschedule");
+  expect(await tooLate("New due date")).toBe(true);
+});
+
+test("a refusal from Cloudflare isn't mistaken for a sign-in without an email", async ({
+  page,
+}) => {
+  await signIn(page, "Demo user 1");
+  const refuse = { status: 403, contentType: "text/html", body: "<h1>No</h1>" };
+  await page.route("**/api/users", (route) => route.fulfill(refuse));
+  await page.reload();
+  await expect(
+    page.getByText("Updating household members and suggestions…"),
+  ).toBeVisible();
+  await expect(page.getByRole("navigation")).toBeVisible();
+  await page.route("**/api/me", (route) => route.fulfill(refuse));
+  await page.reload();
+  await expect(page.getByText("The app can’t be reached")).toBeVisible();
+});
+
+test("editing a name moves focus even if selecting text doesn't", async ({
+  page,
+}) => {
+  // Some browsers don't focus a field when its text is selected.
+  await page.addInitScript(() => {
+    HTMLInputElement.prototype.select = function () {
+      this.setSelectionRange(0, this.value.length);
+    };
+  });
+  await signIn(page, "Demo user 1");
+  await page.getByRole("button", { name: "Account", exact: true }).click();
+  await page.getByRole("button", { name: "Edit name" }).click();
+  await expect(page.getByLabel("Your name")).toBeFocused();
+});
+
+for (const form of ["Create task", "Save suggestion", "Save"] as const)
+  test(`"${form}" keeps focus when it fails, and only sends once`, async ({
+    page,
+  }) => {
+    await signIn(page, "Demo user 1");
+    const name = `Retry ${form} ${Date.now()}`;
+    let field = page.getByLabel("Task name");
+    let returnsTo = page.getByRole("button", { name: "Add task", exact: true });
+    let path = "**/api/tasks";
+    if (form === "Save") {
+      // Overdue before and after, so its row stays in the same list.
+      await send(page, "/tasks", { name, due_date: "2024-01-01" });
+      await chooseOption(page, name, "Reschedule");
+      field = page.getByLabel("New due date");
+      await field.fill("2024-01-02");
+      returnsTo = page.getByRole("button", { name: `Options for ${name}` });
+      path = "**/api/tasks/*/reschedule";
+    } else {
+      await returnsTo.click();
+      if (form === "Save suggestion") {
+        await page.getByText("Suggested tasks", { exact: true }).click();
+        returnsTo = page.getByRole("button", { name: "Add custom suggestion" });
+        await returnsTo.click();
+        field = page.getByLabel("Suggestion name");
+        path = "**/api/suggestions";
+      }
+      await field.fill(name);
+    }
+    let sent = 0;
+    let respond = () => {};
+    let held = new Promise<void>((resolve) => (respond = resolve));
+    await page.route(path, async (route) => {
+      if (route.request().method() !== "POST") return route.fallback();
+      const fail = ++sent === 1;
+      await held;
+      return fail ? route.fulfill({ status: 500 }) : route.fallback();
+    });
+    const button = page.getByRole("button", { name: form, exact: true });
+    const colour = () =>
+      button.evaluate((element) => getComputedStyle(element).backgroundColor);
+    const submitAgain = async () => {
+      await page.keyboard.press("Enter");
+      await button.dispatchEvent("click");
+      await field.evaluate((input: HTMLInputElement) =>
+        input.form!.requestSubmit(),
+      );
+      await page.waitForTimeout(100);
+    };
+
+    await button.click();
+    await expect(button).toHaveAttribute("aria-disabled", "true");
+    expect(await colour()).toBe("rgb(117, 134, 120)");
+    await submitAgain();
+    expect(sent).toBe(1);
+    respond();
+    await expect(page.getByRole("alert")).toContainText("went wrong");
+    await expect(button).toHaveAttribute("aria-disabled", "false");
+    await expect(button).toBeFocused();
+
+    held = new Promise<void>((resolve) => (respond = resolve));
+    await page.keyboard.press("Enter");
+    await expect.poll(() => sent).toBe(2);
+    await submitAgain();
+    expect(sent).toBe(2);
+    respond();
+    await expect(button).toHaveCount(0);
+    await expect(returnsTo).toBeFocused();
+  });

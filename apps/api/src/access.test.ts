@@ -1,5 +1,6 @@
 import { test } from "node:test";
 import { randomBytes } from "node:crypto";
+import { Readable } from "node:stream";
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
 import { once } from "node:events";
@@ -75,6 +76,10 @@ test("only a token that Access signed for this app is accepted", async () => {
     email: "pat.example@example.test",
     expiresAt: (exp + 10) * 1000,
   });
+  assert.partialDeepStrictEqual(
+    await verify(await sign({ email: `\t ${email} ` })),
+    { status: 200, email: "pat.example@example.test" },
+  );
   // Within the allowance for clock differences.
   assert.equal((await verify(await sign({ exp: now() - 5 }))).status, 200);
 
@@ -386,6 +391,40 @@ test("people can change their own name, and others are told", async () => {
       users.json().map(({ name }: { name: string }) => name),
       ["Pat", "sam", "é".repeat(80)],
     );
+    socket.terminate();
+  } finally {
+    await app.close();
+  }
+});
+
+test("a name is saved even if another request changed it in the meantime", async () => {
+  const { app } = await startApp();
+  try {
+    const headers = { ...as(await sign()), origin };
+    const { name } = (await app.inject({ url: "/api/me", headers })).json();
+    const socket = await app.injectWS("/api/events", { headers });
+    const messages: string[] = [];
+    socket.on("message", (data) => messages.push(String(data)));
+    const rename = (payload: object) =>
+      app.inject({ method: "POST", url: "/api/me", headers, payload });
+    // The body is only read after the request is authenticated, so the other
+    // rename lands between the two.
+    async function* body() {
+      assert.equal((await rename({ name: "Other" })).json().name, "Other");
+      yield JSON.stringify({ name });
+    }
+    const response = await app.inject({
+      method: "POST",
+      url: "/api/me",
+      headers: { ...headers, "content-type": "application/json" },
+      payload: Readable.from(body()),
+    });
+    assert.equal(response.statusCode, 200, response.body);
+    const stored = (await app.inject({ url: "/api/me", headers })).json();
+    assert.deepEqual(stored, { id: 1, name });
+    assert.deepEqual(response.json(), stored);
+    await new Promise((resolve) => setImmediate(resolve));
+    assert.equal(messages.length, 2);
     socket.terminate();
   } finally {
     await app.close();

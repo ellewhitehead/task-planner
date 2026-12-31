@@ -158,7 +158,10 @@ function AccountPanel({
   const editing = draft !== null;
 
   useEffect(() => {
-    if (editing) input.current?.select();
+    if (!editing) return;
+    // Selecting the text doesn't move focus in every browser.
+    input.current?.focus();
+    input.current?.select();
   }, [editing]);
 
   async function save(event: FormEvent) {

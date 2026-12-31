@@ -1,4 +1,4 @@
-import { useState, type FormEvent } from "react";
+import { useEffect, useRef, useState, type FormEvent } from "react";
 import type { components } from "../../../packages/shared/src/api";
 
 type Suggestion = components["schemas"]["Suggestion"];
@@ -31,35 +31,77 @@ interface Props {
   ) => Promise<boolean>;
 }
 
+/** Moves focus to the first of these that can take it, unless the person has already moved on. */
+function restoreFocus(targets: (HTMLElement | null | undefined)[]) {
+  if (document.activeElement !== document.body) return;
+  for (const target of targets) {
+    target?.focus();
+    if (target && document.activeElement === target) return;
+  }
+}
+
 export function SuggestionLibrary({ suggestions, busy, onUse, onSave }: Props) {
   const [editing, setEditing] = useState<{
     existing?: Suggestion;
     name: string;
     mode: Recurrence["mode"] | "";
     unit: Recurrence["unit"];
-    interval: number;
+    interval: string;
+    /** Changes each time the form is opened, even for the same suggestion. */
+    opened: number;
   } | null>(null);
+  const opened = editing?.opened;
+  const openCount = useRef(0);
+  const nameInput = useRef<HTMLInputElement>(null);
+  const addButton = useRef<HTMLButtonElement>(null);
+  const editButtons = useRef(new Map<number, HTMLButtonElement>());
+  const editTrigger = useRef<HTMLElement | null>(null);
+  const toggled = useRef<{ button: HTMLElement; neighbour?: number }>(null);
 
-  function edit(existing?: Suggestion) {
+  useEffect(() => {
+    if (busy || !toggled.current) return;
+    const { button, neighbour } = toggled.current;
+    toggled.current = null;
+    // The button only remains if the change failed: a hidden or enabled
+    // suggestion moves to the other list.
+    restoreFocus([
+      button,
+      neighbour === undefined ? null : editButtons.current.get(neighbour),
+      addButton.current,
+    ]);
+  }, [busy]);
+  useEffect(() => {
+    if (opened !== undefined) nameInput.current?.focus();
+    else if (editTrigger.current) {
+      restoreFocus([editTrigger.current, addButton.current]);
+      editTrigger.current = null;
+    }
+  }, [opened]);
+
+  function edit(trigger: HTMLElement, existing?: Suggestion) {
+    editTrigger.current = trigger;
     const recurrence = existing ? suggestionRecurrence(existing) : undefined;
     setEditing({
       existing,
       name: existing?.name ?? "",
       mode: recurrence?.mode ?? "",
       unit: recurrence?.unit ?? "weeks",
-      interval: recurrence?.interval ?? 1,
+      interval: String(recurrence?.interval ?? 1),
+      opened: ++openCount.current,
     });
   }
 
   async function save(event: FormEvent) {
     event.preventDefault();
-    if (!editing) return;
+    if (busy || !editing) return;
     const { existing, name, mode, unit, interval } = editing;
     if (
       await onSave(
         {
           name: name.trim(),
-          ...(mode ? { recurrence: { mode, unit, interval } } : {}),
+          ...(mode
+            ? { recurrence: { mode, unit, interval: Number(interval) } }
+            : {}),
         },
         existing,
         existing?.enabled,
@@ -68,7 +110,16 @@ export function SuggestionLibrary({ suggestions, busy, onUse, onSave }: Props) {
       setEditing(null);
   }
 
-  async function toggle(suggestion: Suggestion) {
+  async function toggle(
+    button: HTMLElement,
+    suggestion: Suggestion,
+    entries: Suggestion[],
+  ) {
+    const index = entries.indexOf(suggestion);
+    toggled.current = {
+      button,
+      neighbour: (entries[index + 1] ?? entries[index - 1])?.id,
+    };
     if (
       await onSave(
         { name: suggestion.name, recurrence: suggestionRecurrence(suggestion) },
@@ -108,14 +159,24 @@ export function SuggestionLibrary({ suggestions, busy, onUse, onSave }: Props) {
                 <button
                   className="quiet"
                   disabled={busy}
-                  onClick={() => edit(suggestion)}
+                  ref={(button) => {
+                    if (!button) return;
+                    editButtons.current.set(suggestion.id, button);
+                    return () => {
+                      if (editButtons.current.get(suggestion.id) === button)
+                        editButtons.current.delete(suggestion.id);
+                    };
+                  }}
+                  onClick={(event) => edit(event.currentTarget, suggestion)}
                 >
                   Edit
                 </button>
                 <button
                   className="quiet"
                   disabled={busy}
-                  onClick={() => void toggle(suggestion)}
+                  onClick={(event) =>
+                    void toggle(event.currentTarget, suggestion, entries)
+                  }
                 >
                   {suggestion.enabled ? "Hide" : "Enable"}
                 </button>
@@ -137,7 +198,12 @@ export function SuggestionLibrary({ suggestions, busy, onUse, onSave }: Props) {
         Use a suggestion to fill in the task form, then choose a due date if
         needed and add it.
       </p>
-      <button className="quiet" disabled={busy} onClick={() => edit()}>
+      <button
+        className="quiet"
+        ref={addButton}
+        disabled={busy}
+        onClick={(event) => edit(event.currentTarget)}
+      >
         Add custom suggestion
       </button>
       {editing && (
@@ -150,6 +216,7 @@ export function SuggestionLibrary({ suggestions, busy, onUse, onSave }: Props) {
             Suggestion name
             <input
               required
+              ref={nameInput}
               maxLength={200}
               value={editing.name}
               onChange={(e) => setEditing({ ...editing, name: e.target.value })}
@@ -182,7 +249,7 @@ export function SuggestionLibrary({ suggestions, busy, onUse, onSave }: Props) {
                   required
                   value={editing.interval}
                   onChange={(e) =>
-                    setEditing({ ...editing, interval: Number(e.target.value) })
+                    setEditing({ ...editing, interval: e.target.value })
                   }
                 />
               </label>
@@ -204,7 +271,11 @@ export function SuggestionLibrary({ suggestions, busy, onUse, onSave }: Props) {
               </label>
             </>
           )}
-          <button className="primary" disabled={busy || !editing.name.trim()}>
+          <button
+            className="primary"
+            disabled={!editing.name.trim()}
+            aria-disabled={busy}
+          >
             Save suggestion
           </button>
           <button

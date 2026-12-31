@@ -1,4 +1,8 @@
-import Fastify, { LogController, type FastifyBaseLogger } from "fastify";
+import Fastify, {
+  LogController,
+  type FastifyBaseLogger,
+  type FastifyError,
+} from "fastify";
 import helmet from "@fastify/helmet";
 import websocket from "@fastify/websocket";
 import fastifyStatic from "@fastify/static";
@@ -12,6 +16,7 @@ import {
   createAccessVerifier,
   type AccessOptions,
 } from "./access.js";
+import { acceptableName, nameFromEmail } from "./names.js";
 import { registerTestAccess } from "./test-access.js";
 import type { components } from "../../../packages/shared/src/api.js";
 import contract from "../../../packages/shared/openapi.json" with { type: "json" };
@@ -27,12 +32,11 @@ function validDate(value: unknown): value is string {
 }
 /** The longest delay setTimeout accepts. Anything longer fires at once. */
 const longestTimeout = 2 ** 31 - 1;
-const longestName =
-  contract.components.schemas.UpdateMe.properties.name.maxLength;
-function nameFromEmail(email: string) {
-  const local = email.split("@")[0].trim();
-  return [...local].slice(0, longestName).join("") || "Household user";
-}
+type ErrorBody = components["schemas"]["Error"];
+const unusableName: ErrorBody = {
+  error: "The name has no visible characters, or some that aren't allowed",
+  code: "invalid_name",
+};
 
 export async function createApp(options: {
   database: string;
@@ -75,6 +79,13 @@ export async function createApp(options: {
       : options.environment !== "test",
     logController: new LogController({ disableRequestLogging: true }),
     ajv: { customOptions: { coerceTypes: false, removeAdditional: false } },
+  });
+  app.setErrorHandler<FastifyError>((error, request, reply) => {
+    const status = error.statusCode ?? 500;
+    if (status < 500) return reply.code(status).send({ error: error.message });
+    // The details, such as a database constraint, are only for the log.
+    request.log.error({ err: error }, "Unexpected error");
+    return reply.code(status).send({ error: "Something went wrong" });
   });
   await app.register(helmet, {
     strictTransportSecurity: url.protocol === "https:",
@@ -174,12 +185,14 @@ export async function createApp(options: {
             { event: "login_denied", reason: signIn.reason },
             "Login denied",
           );
-          return reply.code(signIn.status).send({
-            error:
-              signIn.status === 401
-                ? "Sign in required"
-                : "No email address in the sign-in",
-          });
+          return reply.code(signIn.status).send(
+            signIn.status === 401
+              ? { error: "Sign in required" }
+              : ({
+                  error: "No email address in the sign-in",
+                  code: "no_email",
+                } satisfies ErrorBody),
+          );
         }
         // Access identifies the browser with a cookie, so other sites could
         // otherwise make changes or open sockets as the person using it.
@@ -226,17 +239,19 @@ export async function createApp(options: {
         "/me",
         { schema: { body: contract.components.schemas.UpdateMe } },
         async (request, reply) => {
-          const name = request.body.name.trim();
-          if (!name) return reply.code(400).send({ error: "Enter a name" });
+          const name = acceptableName(request.body.name);
+          if (!name) return reply.code(400).send(unusableName);
           const { id } = request.user;
-          if (name !== request.user.name) {
-            await db
-              .updateTable("users")
-              .set({ name })
-              .where("id", "=", id)
-              .execute();
-            notifyTasksChanged();
-          }
+          // Compares with the stored name, because another request may have
+          // changed it since this one was authenticated.
+          const changed = await db
+            .updateTable("users")
+            .set({ name })
+            .where("id", "=", id)
+            .where("name", "!=", name)
+            .returning("id")
+            .executeTakeFirst();
+          if (changed) notifyTasksChanged();
           return { id, name };
         },
       );
@@ -275,9 +290,8 @@ export async function createApp(options: {
           },
         },
         async (request, reply) => {
-          const name = request.body.name.trim();
-          if (!name)
-            return reply.code(400).send({ error: "Enter a suggestion name" });
+          const name = acceptableName(request.body.name);
+          if (!name) return reply.code(400).send(unusableName);
           const recurrence = request.body.recurrence;
           const now = new Date().toISOString();
           const created = await db.transaction().execute(async (trx) => {
@@ -326,9 +340,10 @@ export async function createApp(options: {
         },
         async (request, reply) => {
           const id = Number(request.params.id);
-          const name = request.body.name.trim();
-          if (!Number.isSafeInteger(id) || id < 1 || !name)
+          if (!Number.isSafeInteger(id) || id < 1)
             return reply.code(400).send({ error: "Invalid suggestion" });
+          const name = acceptableName(request.body.name);
+          if (!name) return reply.code(400).send(unusableName);
           const { recurrence, enabled, version } = request.body;
           const updated = await db.transaction().execute(async (trx) => {
             const changed = await trx
@@ -423,14 +438,15 @@ export async function createApp(options: {
           },
         },
         async (request, reply) => {
-          const name = request.body.name.trim();
+          const name = acceptableName(request.body.name);
           const due = request.body.due_date ?? null;
           const recurrence = request.body.recurrence;
           const responsible = request.body.responsible_by ?? null;
-          if (!name || (recurrence && !due))
-            return reply.code(400).send({
-              error: "Enter a task name and first due date for repeating tasks",
-            });
+          if (!name) return reply.code(400).send(unusableName);
+          if (recurrence && !due)
+            return reply
+              .code(400)
+              .send({ error: "Enter a first due date for repeating tasks" });
           if (
             recurrence &&
             due &&
@@ -556,6 +572,7 @@ export async function createApp(options: {
               return reply
                 .code(400)
                 .send({ error: "Completion date cannot be in the future" });
+            let repeated = false;
             const result = await db.transaction().execute(async (trx) => {
               const task = await trx
                 .selectFrom("tasks")
@@ -580,10 +597,12 @@ export async function createApp(options: {
                   (body?.version === task.version - 1 &&
                     date === task.completion_date &&
                     person === task.completed_by)
-                )
+                ) {
+                  repeated = true;
                   return taskQuery(trx)
                     .where("tasks.id", "=", id)
                     .executeTakeFirstOrThrow();
+                }
                 return 409;
               }
               if (
@@ -626,7 +645,7 @@ export async function createApp(options: {
                   successor.claimed_by !== null ||
                   successor.responsible_by !== task.responsible_by)
               )
-                return 409;
+                return "next_occurrence_changed";
               const audit = {
                 version: task.version + 1,
                 updated_at: now,
@@ -772,6 +791,11 @@ export async function createApp(options: {
                 .where("tasks.id", "=", id)
                 .executeTakeFirstOrThrow();
             });
+            if (result === "next_occurrence_changed")
+              return reply.code(409).send({
+                error: "The next occurrence has changed",
+                code: result,
+              } satisfies ErrorBody);
             if (typeof result === "number")
               return reply.code(result).send({
                 error:
@@ -781,7 +805,7 @@ export async function createApp(options: {
                       ? "Task not found"
                       : "Invalid task change",
               });
-            notifyTasksChanged();
+            if (!repeated) notifyTasksChanged();
             return result;
           },
         );

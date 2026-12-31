@@ -57,7 +57,14 @@
             }
           },
           "400": {
-            "description": "Invalid name"
+            "description": "Invalid name",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
           },
           "401": {
             "$ref": "#/components/responses/SignInRequired"
@@ -120,6 +127,16 @@
               }
             }
           },
+          "400": {
+            "description": "Invalid input",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
           "401": {
             "$ref": "#/components/responses/SignInRequired"
           },
@@ -157,17 +174,41 @@
               }
             }
           },
-          "404": {
-            "description": "Task not found"
-          },
-          "409": {
-            "description": "Stale or invalid change"
+          "400": {
+            "description": "Invalid input",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
           },
           "401": {
             "$ref": "#/components/responses/SignInRequired"
           },
           "403": {
             "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "description": "Task not found",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Stale or invalid change",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
           },
           "503": {
             "$ref": "#/components/responses/KeysUnavailable"
@@ -219,17 +260,41 @@
               }
             }
           },
-          "404": {
-            "description": "Task not found"
-          },
-          "409": {
-            "description": "Stale or invalid change"
+          "400": {
+            "description": "Invalid input",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
           },
           "401": {
             "$ref": "#/components/responses/SignInRequired"
           },
           "403": {
             "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "description": "Task not found",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Stale or invalid change",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
           },
           "503": {
             "$ref": "#/components/responses/KeysUnavailable"
@@ -272,17 +337,41 @@
               }
             }
           },
-          "404": {
-            "description": "Task not found"
-          },
-          "409": {
-            "description": "Stale or invalid change"
+          "400": {
+            "description": "Invalid input",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
           },
           "401": {
             "$ref": "#/components/responses/SignInRequired"
           },
           "403": {
             "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "description": "Task not found",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Stale or invalid change",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
           },
           "503": {
             "$ref": "#/components/responses/KeysUnavailable"
@@ -325,17 +414,41 @@
               }
             }
           },
-          "404": {
-            "description": "Task not found"
-          },
-          "409": {
-            "description": "Stale or invalid change"
+          "400": {
+            "description": "Invalid input",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
           },
           "401": {
             "$ref": "#/components/responses/SignInRequired"
           },
           "403": {
             "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "description": "Task not found",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Stale or invalid change, or the next occurrence has changed since it was created",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
           },
           "503": {
             "$ref": "#/components/responses/KeysUnavailable"
@@ -378,17 +491,41 @@
               }
             }
           },
-          "404": {
-            "description": "Task not found"
-          },
-          "409": {
-            "description": "Stale or invalid change"
+          "400": {
+            "description": "Invalid input",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
           },
           "401": {
             "$ref": "#/components/responses/SignInRequired"
           },
           "403": {
             "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "description": "Task not found",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Stale or invalid change, or the next occurrence has changed since it was created",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
           },
           "503": {
             "$ref": "#/components/responses/KeysUnavailable"
@@ -459,20 +596,41 @@
               }
             }
           },
-          "404": {
-            "description": "Task not found"
-          },
-          "409": {
-            "description": "Stale or invalid change"
-          },
           "400": {
-            "description": "Invalid user or input"
+            "description": "Invalid user or input",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
           },
           "401": {
             "$ref": "#/components/responses/SignInRequired"
           },
           "403": {
             "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "description": "Task not found",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Stale or invalid change",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
           },
           "503": {
             "$ref": "#/components/responses/KeysUnavailable"
@@ -515,20 +673,41 @@
               }
             }
           },
-          "404": {
-            "description": "Task not found"
-          },
-          "409": {
-            "description": "Stale or invalid change"
-          },
           "400": {
-            "description": "Invalid user or input"
+            "description": "Invalid user or input",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
           },
           "401": {
             "$ref": "#/components/responses/SignInRequired"
           },
           "403": {
             "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "description": "Task not found",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Stale or invalid change",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
           },
           "503": {
             "$ref": "#/components/responses/KeysUnavailable"
@@ -571,20 +750,41 @@
               }
             }
           },
-          "404": {
-            "description": "Task not found"
-          },
-          "409": {
-            "description": "Stale or invalid change"
-          },
           "400": {
-            "description": "Invalid user or input"
+            "description": "Invalid user or input",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
           },
           "401": {
             "$ref": "#/components/responses/SignInRequired"
           },
           "403": {
             "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "description": "Task not found",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Stale or invalid change",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
           },
           "503": {
             "$ref": "#/components/responses/KeysUnavailable"
@@ -627,20 +827,41 @@
               }
             }
           },
-          "404": {
-            "description": "Task not found"
-          },
-          "409": {
-            "description": "Stale or invalid change"
-          },
           "400": {
-            "description": "Invalid user or input"
+            "description": "Invalid user or input",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
           },
           "401": {
             "$ref": "#/components/responses/SignInRequired"
           },
           "403": {
             "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "description": "Task not found",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Stale or invalid change",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
           },
           "503": {
             "$ref": "#/components/responses/KeysUnavailable"
@@ -698,7 +919,14 @@
             }
           },
           "400": {
-            "description": "Invalid suggestion"
+            "description": "Invalid suggestion",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
           },
           "401": {
             "$ref": "#/components/responses/SignInRequired"
@@ -748,19 +976,40 @@
             }
           },
           "400": {
-            "description": "Invalid suggestion"
-          },
-          "404": {
-            "description": "Suggestion not found"
-          },
-          "409": {
-            "description": "Stale suggestion"
+            "description": "Invalid suggestion",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
           },
           "401": {
             "$ref": "#/components/responses/SignInRequired"
           },
           "403": {
             "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "description": "Suggestion not found",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Stale suggestion",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
           },
           "503": {
             "$ref": "#/components/responses/KeysUnavailable"
@@ -1097,17 +1346,53 @@
             "type": "boolean"
           }
         }
+      },
+      "Error": {
+        "type": "object",
+        "required": ["error"],
+        "properties": {
+          "error": {
+            "type": "string",
+            "description": "For people. The wording may change."
+          },
+          "code": {
+            "type": "string",
+            "enum": ["invalid_name", "next_occurrence_changed", "no_email"],
+            "description": "For programs. Only present when the cause needs its own handling: invalid_name (400) when a name has no visible characters or some that aren't allowed, next_occurrence_changed (409) when undoing or correcting a completion would discard later choices about the next occurrence, and no_email (403) when the sign-in has no email address."
+          }
+        }
       }
     },
     "responses": {
       "SignInRequired": {
-        "description": "The Cloudflare Access token is missing, invalid or expired"
+        "description": "The Cloudflare Access token is missing, invalid or expired",
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/Error"
+            }
+          }
+        }
       },
       "Forbidden": {
-        "description": "The token has no email address, or a change came from another origin"
+        "description": "The token has no email address, or a change came from another origin",
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/Error"
+            }
+          }
+        }
       },
       "KeysUnavailable": {
-        "description": "The Cloudflare Access keys can't be fetched, so sign-ins can't be checked"
+        "description": "The Cloudflare Access keys can't be fetched, so sign-ins can't be checked",
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/Error"
+            }
+          }
+        }
       }
     }
   }

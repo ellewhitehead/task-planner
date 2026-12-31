@@ -12,40 +12,64 @@ type Recurrence = components["schemas"]["Recurrence"];
 type Suggestion = components["schemas"]["Suggestion"];
 type NewSuggestion = components["schemas"]["NewSuggestion"];
 type Task = components["schemas"]["Task"];
+type ErrorBody = components["schemas"]["Error"];
+
+/** The latest date the API accepts. Browsers otherwise allow six-digit years. */
+const latestDate = "9999-12-31";
 
 class ApiError extends Error {
   constructor(
     readonly status: number,
+    /** Only the API sends one, so it's missing if Cloudflare answered instead. */
+    readonly code: ErrorBody["code"],
     message: string,
   ) {
     super(message);
   }
 }
 
-async function api<T>(path: string, init?: RequestInit): Promise<T> {
+function errorMessage(status: number, code: ErrorBody["code"]) {
+  if (code === "next_occurrence_changed")
+    return "The next occurrence has since been claimed, rescheduled, reassigned, completed or skipped. Reverse that first, then try again.";
+  if (code === "invalid_name")
+    return "That name can’t be used. It may contain hidden characters, so try typing it instead of pasting it.";
+  if (status === 401) return "Sign in required";
+  if (status === 409)
+    return "This task has changed or the action is no longer available. Check the latest task list.";
+  return "Something went wrong. Please try again.";
+}
+
+async function request<T>(path: string, init?: RequestInit): Promise<T> {
   const response = await fetch(`/api${path}`, { ...init, redirect: "manual" });
+  if (response.ok)
+    return response.status === 204
+      ? (undefined as T)
+      : ((await response.json()) as T);
   // The API never redirects. When a sign-in expires, Cloudflare Access answers
   // instead, with a redirect to its sign-in page.
   const status = response.type === "opaqueredirect" ? 401 : response.status;
-  if (!response.ok)
-    throw new ApiError(
-      status,
-      status === 401
-        ? "Sign in required"
-        : status === 409
-          ? "This task has changed or the action is no longer available. Check the latest task list."
-          : "Something went wrong. Please try again.",
+  const body = (await response.json().catch(() => null)) as ErrorBody | null;
+  throw new ApiError(status, body?.code, errorMessage(status, body?.code));
+}
+
+async function api<T>(path: string, init?: RequestInit): Promise<T> {
+  try {
+    return await request<T>(path, init);
+  } catch (err) {
+    if (err instanceof ApiError || init?.signal?.aborted) throw err;
+    // The browser's own message, such as "Failed to fetch", helps nobody.
+    throw new Error(
+      "The app can’t be reached. Check your connection and try again.",
+      { cause: err },
     );
-  return response.status === 204
-    ? (undefined as T)
-    : ((await response.json()) as T);
+  }
 }
 
 /** Why an error means the page has to be loaded again, if it does. */
 function signedOutReason(error: unknown): SignedOutReason | undefined {
   if (!(error instanceof ApiError)) return;
   if (error.status === 401) return "signed-out";
-  if (error.status === 403) return "no-email";
+  if (error.code === "no_email") return "no-email";
 }
 
 function displayDate(value: string) {
@@ -77,7 +101,7 @@ function App() {
   const [responsible, setResponsible] = useState<number | null>(null);
   const [mode, setMode] = useState<Recurrence["mode"] | "">("");
   const [unit, setUnit] = useState<Recurrence["unit"]>("weeks");
-  const [interval, setIntervalValue] = useState(1);
+  const [interval, setIntervalValue] = useState("1");
   const [users, setUsers] = useState<User[]>([]);
   const [editing, setEditing] = useState<{
     task: Task;
@@ -230,8 +254,7 @@ function App() {
   }
   function leaveIfSignedOut(err: unknown) {
     const reason = signedOutReason(err);
-    // The API also refuses a change with 403 if it comes from another origin.
-    if (reason !== "signed-out") return false;
+    if (!reason) return false;
     leave(reason);
     return true;
   }
@@ -260,17 +283,17 @@ function App() {
     setDate("");
     setMode("");
     setUnit("weeks");
-    setIntervalValue(1);
+    setIntervalValue("1");
     setResponsible(null);
   }
   function navigate(next: typeof view) {
+    setError("");
     if (next === view) {
       if (adding) taskNameInput.current?.focus();
       else heading.current?.focus();
       return;
     }
     if (adding) resetDraft();
-    setError("");
     setView(next);
   }
   function leaveAddView() {
@@ -279,6 +302,7 @@ function App() {
   }
   async function addTask(event: FormEvent) {
     event.preventDefault();
+    if (busy) return;
     setBusy(true);
     setError("");
     try {
@@ -289,7 +313,9 @@ function App() {
           name: name.trim(),
           due_date: date || null,
           responsible_by: responsible,
-          ...(mode ? { recurrence: { mode, unit, interval } } : {}),
+          ...(mode
+            ? { recurrence: { mode, unit, interval: Number(interval) } }
+            : {}),
         }),
       });
       setTasks((current) => [task, ...current]);
@@ -306,7 +332,7 @@ function App() {
     setName(suggestion.name);
     setMode(recurrence?.mode ?? "");
     setUnit(recurrence?.unit ?? "weeks");
-    setIntervalValue(recurrence?.interval ?? 1);
+    setIntervalValue(String(recurrence?.interval ?? 1));
     taskNameInput.current?.focus();
   }
   async function saveSuggestion(
@@ -419,8 +445,12 @@ function App() {
       setEditing(null);
     } catch (err) {
       if (leaveIfSignedOut(err)) return;
+      // Trying again never helps with a changed next occurrence, so that has its
+      // own message, and stays in the dialog with what was entered.
       const conflict =
-        err instanceof ApiError && (err.status === 404 || err.status === 409);
+        err instanceof ApiError &&
+        err.code !== "next_occurrence_changed" &&
+        (err.status === 404 || err.status === 409);
       setError(
         conflict
           ? "This task has changed or is no longer available. Check the latest task list."
@@ -438,6 +468,12 @@ function App() {
       setBusy(false);
     }
   }
+  /** The date right now. The one on screen can be up to a minute old. */
+  function currentDate() {
+    const current = localDate();
+    setToday(current);
+    return current;
+  }
   function edit(
     task: Task,
     action: "complete" | "correct" | "reschedule" | "responsibility",
@@ -445,18 +481,19 @@ function App() {
     setError("");
     if (document.activeElement instanceof HTMLElement)
       editReturnFocus.current = document.activeElement;
+    const current = currentDate();
     setEditing({ task, action });
     setActualDate(
       action === "reschedule"
         ? (task.due_date ?? "")
-        : (task.completion_date ?? today),
+        : (task.completion_date ?? current),
     );
     setActualPerson(task.completed_by ?? user!.id);
     setEditedResponsible(task.responsible_by);
   }
   function saveEdit(event: FormEvent) {
     event.preventDefault();
-    if (!editing) return;
+    if (busy || !editing) return;
     void changeTask(
       editing.task,
       editing.action,
@@ -584,6 +621,7 @@ function App() {
                       {!mode && <span className="optional">(optional)</span>}
                       <input
                         type="date"
+                        max={latestDate}
                         required={!!mode}
                         value={date}
                         onChange={(e) => setDate(e.target.value)}
@@ -630,9 +668,7 @@ function App() {
                             max={365}
                             required
                             value={interval}
-                            onChange={(e) =>
-                              setIntervalValue(Number(e.target.value))
-                            }
+                            onChange={(e) => setIntervalValue(e.target.value)}
                           />
                         </label>
                         <label>
@@ -652,7 +688,8 @@ function App() {
                     )}
                     <button
                       className="primary"
-                      disabled={busy || !name.trim()}
+                      disabled={!name.trim()}
+                      aria-disabled={busy}
                       type="submit"
                     >
                       Create task
@@ -703,7 +740,7 @@ function App() {
                                     disabled={busy}
                                     onClick={() =>
                                       void changeTask(task, "complete", {
-                                        completion_date: today,
+                                        completion_date: currentDate(),
                                       })
                                     }
                                   />
@@ -883,6 +920,12 @@ function App() {
                     setError("");
                   }
                 }}
+                // Browsers close the dialog if Escape is pressed repeatedly,
+                // whatever onCancel does.
+                onClose={(event) => {
+                  if (busy) event.currentTarget.showModal();
+                  else setEditing(null);
+                }}
               >
                 <h2 id="task-edit-title">
                   {editing.action === "reschedule"
@@ -931,7 +974,7 @@ function App() {
                           !!editing.task.series_id
                         }
                         max={
-                          editing.action === "reschedule" ? undefined : today
+                          editing.action === "reschedule" ? latestDate : today
                         }
                         value={actualDate}
                         onChange={(e) => setActualDate(e.target.value)}
@@ -956,12 +999,14 @@ function App() {
                       </select>
                     </label>
                   )}
-                  <button className="primary" disabled={busy}>
+                  {/* Disabling a focused button would lose focus. */}
+                  <button className="primary" aria-disabled={busy}>
                     Save
                   </button>
                   <button
                     type="button"
                     className="quiet"
+                    disabled={busy}
                     onClick={() => {
                       setEditing(null);
                       setError("");

@@ -62,7 +62,9 @@ export interface paths {
                     headers: {
                         [name: string]: unknown;
                     };
-                    content?: never;
+                    content: {
+                        "application/json": components["schemas"]["Error"];
+                    };
                 };
                 401: components["responses"]["SignInRequired"];
                 403: components["responses"]["Forbidden"];
@@ -128,6 +130,15 @@ export interface paths {
                         "application/json": components["schemas"]["Task"];
                     };
                 };
+                /** @description Invalid input */
+                400: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Error"];
+                    };
+                };
                 401: components["responses"]["SignInRequired"];
                 403: components["responses"]["Forbidden"];
                 503: components["responses"]["KeysUnavailable"];
@@ -172,6 +183,15 @@ export interface paths {
                         "application/json": components["schemas"]["Task"];
                     };
                 };
+                /** @description Invalid input */
+                400: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Error"];
+                    };
+                };
                 401: components["responses"]["SignInRequired"];
                 403: components["responses"]["Forbidden"];
                 /** @description Task not found */
@@ -179,14 +199,18 @@ export interface paths {
                     headers: {
                         [name: string]: unknown;
                     };
-                    content?: never;
+                    content: {
+                        "application/json": components["schemas"]["Error"];
+                    };
                 };
                 /** @description Stale or invalid change */
                 409: {
                     headers: {
                         [name: string]: unknown;
                     };
-                    content?: never;
+                    content: {
+                        "application/json": components["schemas"]["Error"];
+                    };
                 };
                 503: components["responses"]["KeysUnavailable"];
             };
@@ -230,6 +254,15 @@ export interface paths {
                         "application/json": components["schemas"]["Task"];
                     };
                 };
+                /** @description Invalid input */
+                400: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Error"];
+                    };
+                };
                 401: components["responses"]["SignInRequired"];
                 403: components["responses"]["Forbidden"];
                 /** @description Task not found */
@@ -237,14 +270,18 @@ export interface paths {
                     headers: {
                         [name: string]: unknown;
                     };
-                    content?: never;
+                    content: {
+                        "application/json": components["schemas"]["Error"];
+                    };
                 };
                 /** @description Stale or invalid change */
                 409: {
                     headers: {
                         [name: string]: unknown;
                     };
-                    content?: never;
+                    content: {
+                        "application/json": components["schemas"]["Error"];
+                    };
                 };
                 503: components["responses"]["KeysUnavailable"];
             };
@@ -288,6 +325,15 @@ export interface paths {
                         "application/json": components["schemas"]["Task"];
                     };
                 };
+                /** @description Invalid input */
+                400: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Error"];
+                    };
+                };
                 401: components["responses"]["SignInRequired"];
                 403: components["responses"]["Forbidden"];
                 /** @description Task not found */
@@ -295,14 +341,18 @@ export interface paths {
                     headers: {
                         [name: string]: unknown;
                     };
-                    content?: never;
+                    content: {
+                        "application/json": components["schemas"]["Error"];
+                    };
                 };
                 /** @description Stale or invalid change */
                 409: {
                     headers: {
                         [name: string]: unknown;
                     };
-                    content?: never;
+                    content: {
+                        "application/json": components["schemas"]["Error"];
+                    };
                 };
                 503: components["responses"]["KeysUnavailable"];
             };
@@ -346,6 +396,15 @@ export interface paths {
                         "application/json": components["schemas"]["Task"];
                     };
                 };
+                /** @description Invalid input */
+                400: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Error"];
+                    };
+                };
                 401: components["responses"]["SignInRequired"];
                 403: components["responses"]["Forbidden"];
                 /** @description Task not found */
@@ -353,14 +412,18 @@ export interface paths {
                     headers: {
                         [name: string]: unknown;
                     };
-                    content?: never;
+                    content: {
+                        "application/json": components["schemas"]["Error"];
+                    };
                 };
-                /** @description Stale or invalid change */
+                /** @description Stale or invalid change, or the next occurrence has changed since it was created */
                 409: {
                     headers: {
                         [name: string]: unknown;
                     };
-                    content?: never;
+                    content: {
+                        "application/json": components["schemas"]["Error"];
+                    };
                 };
                 503: components["responses"]["KeysUnavailable"];
             };
@@ -404,6 +467,15 @@ export interface paths {
                         "application/json": components["schemas"]["Task"];
                     };
                 };
+                /** @description Invalid input */
+                400: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Error"];
+                    };
+                };
                 401: components["responses"]["SignInRequired"];
                 403: components["responses"]["Forbidden"];
                 /** @description Task not found */
@@ -411,14 +483,18 @@ export interface paths {
                     headers: {
                         [name: string]: unknown;
                     };
-                    content?: never;
+                    content: {
+                        "application/json": components["schemas"]["Error"];
+                    };
                 };
-                /** @description Stale or invalid change */
+                /** @description Stale or invalid change, or the next occurrence has changed since it was created */
                 409: {
                     headers: {
                         [name: string]: unknown;
                     };
-                    content?: never;
+                    content: {
+                        "application/json": components["schemas"]["Error"];
+                    };
                 };
                 503: components["responses"]["KeysUnavailable"];
             };
@@ -505,7 +581,9 @@ export interface paths {
                     headers: {
                         [name: string]: unknown;
                     };
-                    content?: never;
+                    content: {
+                        "application/json": components["schemas"]["Error"];
+                    };
                 };
                 401: components["responses"]["SignInRequired"];
                 403: components["responses"]["Forbidden"];
@@ -514,14 +592,18 @@ export interface paths {
                     headers: {
                         [name: string]: unknown;
                     };
-                    content?: never;
+                    content: {
+                        "application/json": components["schemas"]["Error"];
+                    };
                 };
                 /** @description Stale or invalid change */
                 409: {
                     headers: {
                         [name: string]: unknown;
                     };
-                    content?: never;
+                    content: {
+                        "application/json": components["schemas"]["Error"];
+                    };
                 };
                 503: components["responses"]["KeysUnavailable"];
             };
@@ -570,7 +652,9 @@ export interface paths {
                     headers: {
                         [name: string]: unknown;
                     };
-                    content?: never;
+                    content: {
+                        "application/json": components["schemas"]["Error"];
+                    };
                 };
                 401: components["responses"]["SignInRequired"];
                 403: components["responses"]["Forbidden"];
@@ -579,14 +663,18 @@ export interface paths {
                     headers: {
                         [name: string]: unknown;
                     };
-                    content?: never;
+                    content: {
+                        "application/json": components["schemas"]["Error"];
+                    };
                 };
                 /** @description Stale or invalid change */
                 409: {
                     headers: {
                         [name: string]: unknown;
                     };
-                    content?: never;
+                    content: {
+                        "application/json": components["schemas"]["Error"];
+                    };
                 };
                 503: components["responses"]["KeysUnavailable"];
             };
@@ -635,7 +723,9 @@ export interface paths {
                     headers: {
                         [name: string]: unknown;
                     };
-                    content?: never;
+                    content: {
+                        "application/json": components["schemas"]["Error"];
+                    };
                 };
                 401: components["responses"]["SignInRequired"];
                 403: components["responses"]["Forbidden"];
@@ -644,14 +734,18 @@ export interface paths {
                     headers: {
                         [name: string]: unknown;
                     };
-                    content?: never;
+                    content: {
+                        "application/json": components["schemas"]["Error"];
+                    };
                 };
                 /** @description Stale or invalid change */
                 409: {
                     headers: {
                         [name: string]: unknown;
                     };
-                    content?: never;
+                    content: {
+                        "application/json": components["schemas"]["Error"];
+                    };
                 };
                 503: components["responses"]["KeysUnavailable"];
             };
@@ -700,7 +794,9 @@ export interface paths {
                     headers: {
                         [name: string]: unknown;
                     };
-                    content?: never;
+                    content: {
+                        "application/json": components["schemas"]["Error"];
+                    };
                 };
                 401: components["responses"]["SignInRequired"];
                 403: components["responses"]["Forbidden"];
@@ -709,14 +805,18 @@ export interface paths {
                     headers: {
                         [name: string]: unknown;
                     };
-                    content?: never;
+                    content: {
+                        "application/json": components["schemas"]["Error"];
+                    };
                 };
                 /** @description Stale or invalid change */
                 409: {
                     headers: {
                         [name: string]: unknown;
                     };
-                    content?: never;
+                    content: {
+                        "application/json": components["schemas"]["Error"];
+                    };
                 };
                 503: components["responses"]["KeysUnavailable"];
             };
@@ -785,7 +885,9 @@ export interface paths {
                     headers: {
                         [name: string]: unknown;
                     };
-                    content?: never;
+                    content: {
+                        "application/json": components["schemas"]["Error"];
+                    };
                 };
                 401: components["responses"]["SignInRequired"];
                 403: components["responses"]["Forbidden"];
@@ -836,7 +938,9 @@ export interface paths {
                     headers: {
                         [name: string]: unknown;
                     };
-                    content?: never;
+                    content: {
+                        "application/json": components["schemas"]["Error"];
+                    };
                 };
                 401: components["responses"]["SignInRequired"];
                 403: components["responses"]["Forbidden"];
@@ -845,14 +949,18 @@ export interface paths {
                     headers: {
                         [name: string]: unknown;
                     };
-                    content?: never;
+                    content: {
+                        "application/json": components["schemas"]["Error"];
+                    };
                 };
                 /** @description Stale suggestion */
                 409: {
                     headers: {
                         [name: string]: unknown;
                     };
-                    content?: never;
+                    content: {
+                        "application/json": components["schemas"]["Error"];
+                    };
                 };
                 503: components["responses"]["KeysUnavailable"];
             };
@@ -952,6 +1060,15 @@ export interface components {
             version: number;
             enabled: boolean;
         };
+        Error: {
+            /** @description For people. The wording may change. */
+            error: string;
+            /**
+             * @description For programs. Only present when the cause needs its own handling: invalid_name (400) when a name has no visible characters or some that aren't allowed, next_occurrence_changed (409) when undoing or correcting a completion would discard later choices about the next occurrence, and no_email (403) when the sign-in has no email address.
+             * @enum {string}
+             */
+            code?: "invalid_name" | "next_occurrence_changed" | "no_email";
+        };
     };
     responses: {
         /** @description The Cloudflare Access token is missing, invalid or expired */
@@ -959,21 +1076,27 @@ export interface components {
             headers: {
                 [name: string]: unknown;
             };
-            content?: never;
+            content: {
+                "application/json": components["schemas"]["Error"];
+            };
         };
         /** @description The token has no email address, or a change came from another origin */
         Forbidden: {
             headers: {
                 [name: string]: unknown;
             };
-            content?: never;
+            content: {
+                "application/json": components["schemas"]["Error"];
+            };
         };
         /** @description The Cloudflare Access keys can't be fetched, so sign-ins can't be checked */
         KeysUnavailable: {
             headers: {
                 [name: string]: unknown;
             };
-            content?: never;
+            content: {
+                "application/json": components["schemas"]["Error"];
+            };
         };
     };
     parameters: never;

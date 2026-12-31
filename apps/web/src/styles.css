@@ -130,7 +130,8 @@ a.primary {
 .primary:hover {
   background: #234b33;
 }
-.primary:disabled {
+.primary:disabled,
+.primary[aria-disabled="true"] {
   background: #758678;
   cursor: default;
 }

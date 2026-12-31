@@ -1,13 +1,23 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
+import { spawn } from "node:child_process";
+import {
+  copyFile,
+  mkdir,
+  mkdtemp,
+  readFile,
+  rm,
+  writeFile,
+} from "node:fs/promises";
 import { once } from "node:events";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import Database from "better-sqlite3";
 import { openDatabase } from "./db.js";
+import { acceptableName, nameFromEmail } from "./names.js";
 import { nextDate } from "./recurrence.js";
 import { createApp } from "./app.js";
+import contract from "../../../packages/shared/openapi.json" with { type: "json" };
 
 const origin = "http://localhost:5173";
 
@@ -1140,6 +1150,318 @@ test(
       );
     } finally {
       await app.close();
+      await rm(folder, { recursive: true, force: true });
+    }
+  },
+);
+
+/** Starts an app with one person signed in. */
+async function startSignedIn(database = ":memory:", lines: string[] = []) {
+  const app = await createApp({
+    database,
+    origin,
+    testAccess: true,
+    environment: "test",
+    logStream: { write: (line) => lines.push(line) },
+  });
+  const cookies = await signIn(app, "first");
+  const post = (url: string, payload: object) =>
+    app.inject({ method: "POST", url, cookies, headers: { origin }, payload });
+  return { app, cookies, post };
+}
+
+const unusableNames = {
+  blank: " \t ",
+  "starts with NUL": "\0Clean",
+  "contains NUL": "Clean\0windows",
+  escape: "Clean\u001b[31m",
+  "C1 control": "Clean\u0085windows",
+  "line break": "Clean\nwindows",
+  "line separator": "Clean\u2028windows",
+  "paragraph separator": "Clean\u2029windows",
+  "bidirectional override": "Clean\u202Eswodniw",
+  "bidirectional isolate": "Clean\u2066windows",
+  "lone surrogate": "Clean \ud83d",
+  "zero-width characters": "\u200b\u200d\u2060",
+  "variation selector": "\ufe0f",
+  "Hangul filler": "\u3164",
+  "blank Braille": "\u2800",
+};
+const usableNames = [
+  "Zoë O’Connor-Łuczak",
+  "Zoe\u0308",
+  "李小龙",
+  "محمد",
+  "שרה",
+  // Persian and Hindi use joiners within words.
+  "می\u200cخواهم",
+  "क्\u200dष",
+  "Clean 🧹",
+  // A family, a heart, a keycap, a skin tone, and the flag of Wales.
+  "👩\u200d👩\u200d👧",
+  "❤\ufe0f",
+  "1\ufe0f\u20e3",
+  "👍🏽",
+  "🏴\u{e0067}\u{e0062}\u{e0077}\u{e006c}\u{e0073}\u{e007f}",
+];
+
+test("names need a visible character and nothing hidden or disruptive", async () => {
+  const { app, post } = await startSignedIn();
+  try {
+    const suggestion = await post("/api/suggestions", { name: "Original" });
+    const saves = [
+      (name: string) => post("/api/me", { name }),
+      (name: string) => post("/api/tasks", { name }),
+      (name: string) => post("/api/suggestions", { name }),
+    ];
+    for (const save of [
+      ...saves,
+      (name: string) =>
+        post(`/api/suggestions/${suggestion.json().id}`, {
+          name,
+          enabled: true,
+          version: 0,
+        }),
+    ])
+      for (const [reason, name] of Object.entries(unusableNames)) {
+        const response = await save(name);
+        assert.equal(response.statusCode, 400, `${reason}: ${response.body}`);
+        assert.equal(response.json().code, "invalid_name", reason);
+      }
+    for (const save of saves)
+      for (const name of usableNames) {
+        const response = await save(` ${name} `);
+        assert.ok(response.statusCode < 300, `${name}: ${response.body}`);
+        assert.equal(response.json().name, name);
+      }
+  } finally {
+    await app.close();
+  }
+});
+
+test("a name taken from an email address is always acceptable", () => {
+  assert.equal(nameFromEmail("pat.example@example.test"), "pat.example");
+  assert.equal(nameFromEmail("zoë\u202e\0@example.test"), "zoë");
+  assert.equal(nameFromEmail("@example.test"), "Household user");
+  for (const local of [
+    ...Object.values(unusableNames),
+    ...usableNames,
+    "",
+    // Only the part that fits counts.
+    `${"\u200b".repeat(80)}pat`,
+    `${"x".repeat(79)} y`,
+    "🧹".repeat(100),
+  ]) {
+    const name = nameFromEmail(`${local}@example.test`);
+    assert.equal(acceptableName(name), name, JSON.stringify(local));
+    assert.ok([...name].length <= 80);
+  }
+});
+
+test("an unexpected failure is logged but not explained to the client", async () => {
+  const folder = await mkdtemp(join(tmpdir(), "household-test-"));
+  const database = join(folder, "test.sqlite");
+  const lines: string[] = [];
+  const { app, post } = await startSignedIn(database, lines);
+  try {
+    const other = new Database(database);
+    other.exec(
+      "create trigger broken before insert on tasks begin select raise(abort, 'internal detail'); end",
+    );
+    other.close();
+    const response = await post("/api/tasks", { name: "Check batteries" });
+    assert.equal(response.statusCode, 500);
+    assert.deepEqual(response.json(), { error: "Something went wrong" });
+    const entry = lines
+      .map((line) => JSON.parse(line))
+      .find(({ level }) => level === 50);
+    assert.match(entry.err.message, /internal detail/);
+  } finally {
+    await app.close();
+    await rm(folder, { recursive: true, force: true });
+  }
+});
+
+test("every change rejects invalid input as the contract says", async () => {
+  const { app, post } = await startSignedIn();
+  try {
+    for (const [path, methods] of Object.entries(contract.paths)) {
+      if (!("post" in methods)) continue;
+      const response = await post(path.replace("{id}", "1"), { version: -1 });
+      assert.equal(response.statusCode, 400, path);
+      assert.deepEqual(Object.keys(response.json()), ["error"], path);
+      assert.ok("400" in methods.post.responses, `${path} documents 400`);
+    }
+  } finally {
+    await app.close();
+  }
+});
+
+test("a changed next occurrence has its own error, unlike a stale request", async () => {
+  const { app, cookies, post } = await startSignedIn();
+  try {
+    const { id: person } = (
+      await app.inject({ url: "/api/me", cookies })
+    ).json();
+    const blockers: Record<string, object> = {
+      claim: {},
+      reschedule: { due_date: "2024-06-01" },
+      responsibility: { responsible_by: person },
+      complete: { completion_date: "2024-01-09" },
+      skip: {},
+    };
+    for (const [blocker, details] of Object.entries(blockers)) {
+      const { id, series_id } = (
+        await post("/api/tasks", {
+          name: `Blocked by ${blocker}`,
+          due_date: "2024-01-01",
+          recurrence: { mode: "after_completion", unit: "weeks", interval: 1 },
+        })
+      ).json();
+      await post(`/api/tasks/${id}/complete`, {
+        version: 0,
+        completion_date: "2024-01-01",
+      });
+      const next = (await app.inject({ url: "/api/tasks", cookies }))
+        .json()
+        .find(
+          (task: { id: number; series_id: string }) =>
+            task.series_id === series_id && task.id !== id,
+        );
+      const blocked = await post(`/api/tasks/${next.id}/${blocker}`, {
+        version: 0,
+        ...details,
+      });
+      assert.equal(blocked.statusCode, 200, blocked.body);
+      const undo = await post(`/api/tasks/${id}/undo`, { version: 1 });
+      const correct = await post(`/api/tasks/${id}/correct`, {
+        version: 1,
+        completion_date: "2024-01-02",
+      });
+      for (const response of [undo, correct]) {
+        assert.equal(response.statusCode, 409, blocker);
+        assert.equal(response.json().code, "next_occurrence_changed", blocker);
+      }
+      const stale = await post(`/api/tasks/${id}/undo`, { version: 0 });
+      assert.equal(stale.statusCode, 409);
+      assert.equal(stale.json().code, undefined);
+    }
+  } finally {
+    await app.close();
+  }
+});
+
+test("repeating a completion doesn't notify anyone again", async () => {
+  const { app, cookies, post } = await startSignedIn();
+  try {
+    const { id } = (await post("/api/tasks", { name: "Batteries" })).json();
+    const socket = await app.injectWS("/api/events", {
+      headers: {
+        origin,
+        cookie: `CF_Authorization=${cookies.CF_Authorization}`,
+      },
+    });
+    const messages: string[] = [];
+    socket.on("message", (data) => messages.push(String(data)));
+    const complete = () =>
+      post(`/api/tasks/${id}/complete`, {
+        version: 0,
+        completion_date: "2024-01-02",
+      });
+    const first = await complete();
+    const repeated = await complete();
+    assert.equal(repeated.statusCode, 200);
+    assert.deepEqual(repeated.json(), first.json());
+    await new Promise((resolve) => setImmediate(resolve));
+    assert.deepEqual(messages, ["tasks-changed"]);
+    socket.terminate();
+  } finally {
+    await app.close();
+  }
+});
+
+test(
+  "the development script stops both servers however it ends",
+  { timeout: 60_000 },
+  async () => {
+    // Runs the real script with stand-ins for the API and Vite.
+    const folder = await mkdtemp(join(tmpdir(), "household-dev-test-"));
+    const api = join(folder, "apps/api");
+    const vite = join(folder, "apps/web/node_modules/vite/bin");
+    const server = (name: string) =>
+      `process.getBuiltinModule("node:fs").writeFileSync("${name}.pid", String(process.pid));
+      process.once("SIGUSR2", () => process.exit(3));
+      setInterval(() => {}, 1000);`;
+    const running = (pid: number) => {
+      try {
+        process.kill(pid, 0);
+        return true;
+      } catch {
+        return false;
+      }
+    };
+    try {
+      for (const path of [
+        join(folder, "scripts"),
+        join(folder, "packages/shared"),
+        join(api, "src"),
+        join(api, "node_modules/tsx/dist"),
+        vite,
+      ])
+        await mkdir(path, { recursive: true });
+      await copyFile("scripts/dev.sh", join(folder, "scripts/dev.sh"));
+      await writeFile(join(api, "node_modules/tsx/dist/loader.mjs"), "");
+      await writeFile(join(api, "src/main.ts"), server("api"));
+      await writeFile(join(vite, "vite.js"), server("web"));
+
+      type Pids = { script: number; web: number };
+      const endings: [string, number, (pids: Pids) => void][] = [
+        ["TERM", 143, ({ script }) => process.kill(script, "SIGTERM")],
+        ["QUIT", 131, ({ script }) => process.kill(script, "SIGQUIT")],
+        // Ctrl+C reaches every process in the group.
+        ["Ctrl+C", 130, ({ script }) => process.kill(-script, "SIGINT")],
+        ["Vite exits", 3, ({ web }) => process.kill(web, "SIGUSR2")],
+      ];
+      for (const [name, expected, end] of endings) {
+        const child = spawn("sh", [join(folder, "scripts/dev.sh")], {
+          detached: true,
+          stdio: "ignore",
+        });
+        const script = child.pid!;
+        const exited = once(child, "exit");
+        try {
+          const started = async (file: string) => {
+            for (let attempt = 0; attempt < 200; attempt++) {
+              const pid = Number(
+                await readFile(join(folder, file), "utf8").catch(() => ""),
+              );
+              if (pid) return pid;
+              await new Promise((resolve) => setTimeout(resolve, 50));
+            }
+            throw new Error(`${file} never appeared`);
+          };
+          const web = await started("web.pid");
+          const apiPid = await started("api.pid");
+          end({ script, web });
+          const result = await Promise.race([
+            exited,
+            new Promise<string>((resolve) =>
+              setTimeout(() => resolve("still running"), 10_000).unref(),
+            ),
+          ]);
+          assert.deepEqual(result, [expected, null], name);
+          assert.deepEqual([running(web), running(apiPid)], [false, false]);
+        } finally {
+          try {
+            process.kill(-script, "SIGKILL");
+          } catch {
+            // Nothing is left in the group.
+          }
+          await rm(join(folder, "web.pid"), { force: true });
+          await rm(join(folder, "api.pid"), { force: true });
+        }
+      }
+    } finally {
       await rm(folder, { recursive: true, force: true });
     }
   },

@@ -90,7 +90,7 @@ export function createAccessVerifier(options: AccessOptions): AccessVerifier {
         return { status: 403, reason: "no email in the token" };
       return {
         status: 200,
-        email: payload.email.toLowerCase(),
+        email: payload.email.trim().toLowerCase(),
         expiresAt: (payload.exp! + clockTolerance) * 1000,
       };
     } catch (error) {
