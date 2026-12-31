@@ -27,7 +27,7 @@ ALLOWLIST='user@example.invalid'
 From the project directory, stop any existing source-development server and run:
 
 ```sh
-(set -a; . ./.env.google.source; set +a; corepack pnpm dev)
+(set -a; . ./.env.google.source; set +a; pnpm dev)
 ```
 
 Open http://localhost:5173. The real Google development database defaults to `google-dev.sqlite`, separate from the synthetic `demo.sqlite` database. Use synthetic task information when testing.
@@ -57,7 +57,7 @@ Open http://localhost:3000. This mode uses separate database and backup volumes 
 docker compose --env-file .env.google.compose -p household-google-local down
 ```
 
-Ordinary `corepack pnpm dev` and `docker compose up --build` commands still default to the synthetic provider without Google credentials.
+Ordinary `pnpm dev` and `docker compose up --build` commands still default to the synthetic provider without Google credentials.
 
 Chrome supports the secure cookies used by the localhost demo. Safari requires local HTTPS for these cookies.
 

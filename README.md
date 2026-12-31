@@ -4,11 +4,11 @@ A shared household task application. See [product summary](docs/product-summary.
 
 ## Run the local demo
 
-Requires Node 24.24.0 and Corepack. From the project directory:
+Requires Node 26 (the exact version is in `.node-version`) and pnpm. Node 26 does not include Corepack, so install pnpm with `npm install --global pnpm@12.31.0`. From the project directory:
 
 ```sh
-corepack pnpm install --frozen-lockfile
-corepack pnpm dev
+pnpm install --frozen-lockfile
+pnpm dev
 ```
 
 Open http://localhost:5173 in Chrome for the local demo. Safari requires HTTPS to accept the secure session cookies, including on localhost. Choose a synthetic demo user, add a task and optionally set a due date. Select the circle next to a task to complete it. Stop the servers with Ctrl+C. Restarting the same command retains data in `demo.sqlite`.
@@ -20,13 +20,13 @@ The demo uses an explicitly enabled local synthetic OIDC provider. It performs a
 ## Checks
 
 ```sh
-corepack pnpm typecheck
-corepack pnpm test
-corepack pnpm lint
-corepack pnpm build
+pnpm typecheck
+pnpm test
+pnpm lint
+pnpm build
 ```
 
-For the browser test, run `corepack pnpm exec playwright install chromium` once, then `corepack pnpm test:e2e`.
+For the browser test, run `pnpm exec playwright install chromium` once, then `pnpm test:e2e`.
 
 ## Continuous integration and public repository setup
 

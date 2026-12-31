@@ -4,9 +4,9 @@ Read `TECHNICAL_SPEC.md` for authoritative engineering requirements and `docs/pr
 
 ## Stack and commands
 
-- Node 24 LTS, pinned pnpm, strict TypeScript, Fastify, React, Vite and better-sqlite3. REST contracts use OpenAPI 3 with generated shared types.
+- Node 26 LTS, pinned pnpm, strict TypeScript, Fastify, React, Vite and better-sqlite3. REST contracts use OpenAPI 3 with generated shared types.
 - Workspace layout: `apps/web`, `apps/api`, `packages/shared`, `deploy/`, `docs/adr/`.
-- See `README.md` for installation and local development. Run `corepack pnpm format:check`, `corepack pnpm lint`, `corepack pnpm typecheck`, `corepack pnpm test` and `corepack pnpm build`. Run browser smoke tests with `corepack pnpm test:e2e` when applicable. Report checks that are blocked or unavailable.
+- See `README.md` for installation and local development. Run `pnpm format:check`, `pnpm lint`, `pnpm typecheck`, `pnpm test` and `pnpm build`. Run browser smoke tests with `pnpm test:e2e` when applicable. Report checks that are blocked or unavailable.
 - Use unit tests for logic, integration tests against real SQLite and a login-gated browser smoke test. Add regression tests for bug fixes.
 
 ## Delivery workflow

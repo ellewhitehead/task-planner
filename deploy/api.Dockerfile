@@ -1,9 +1,9 @@
-FROM node:24.24.0-bookworm-slim AS dependencies
+FROM node:26.15.1-bookworm-slim AS dependencies
 WORKDIR /app
 ENV CI=true
 RUN apt-get update && apt-get install -y --no-install-recommends python3 make g++ \
     && rm -rf /var/lib/apt/lists/* \
-    && corepack enable
+    && npm install --global pnpm@12.31.0
 COPY package.json pnpm-lock.yaml pnpm-workspace.yaml ./
 COPY apps/api/package.json ./apps/api/
 COPY apps/web/package.json ./apps/web/
@@ -20,7 +20,7 @@ RUN pnpm exec tsc -p tsconfig.build.json && pnpm build
 FROM dependencies AS production-dependencies
 RUN pnpm install --prod --frozen-lockfile
 
-FROM node:24.24.0-bookworm-slim AS runtime
+FROM node:26.15.1-bookworm-slim AS runtime
 WORKDIR /app
 ENV NODE_ENV=production WEB_ROOT=/app/apps/web/dist DATABASE_PATH=/data/household.sqlite BACKUP_DIRECTORY=/backups LISTEN_HOST=0.0.0.0
 RUN mkdir -p /data /backups && chown node:node /data /backups && chmod 700 /data /backups

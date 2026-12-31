@@ -2,7 +2,8 @@ import Database from "better-sqlite3";
 import { existsSync } from "node:fs";
 import { randomUUID } from "node:crypto";
 import { writeSnapshot, type BackupOptions } from "./backup.js";
-import { Kysely, Migrator, SqliteDialect, sql, type Generated } from "kysely";
+import { Kysely, SqliteDialect, sql, type Generated } from "kysely";
+import { Migrator } from "kysely/migration";
 
 interface Schema {
   users: {
