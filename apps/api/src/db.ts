@@ -6,10 +6,8 @@ interface Schema {
   users: {
     id: Generated<number>;
     email: string;
-    subject: string;
     name: string;
   };
-  sessions: { token: string; user_id: number; expires: number };
   suggestions: {
     id: Generated<number>;
     name: string;
@@ -48,11 +46,8 @@ interface Schema {
   };
 }
 
-export async function openDatabase(filename: string) {
-  const sqlite = new Database(filename);
-  sqlite.pragma("journal_mode = WAL");
-  sqlite.pragma("foreign_keys = ON");
-  sqlite.pragma("busy_timeout = 5000");
+export async function openDatabase(filename: string, busyTimeout = 5000) {
+  const sqlite = new Database(filename, { timeout: busyTimeout });
   const db = new Kysely<Schema>({
     dialect: new SqliteDialect({ database: sqlite }),
   });
@@ -264,22 +259,105 @@ export async function openDatabase(filename: string) {
                 .execute();
             },
           },
+          "005_access_users": {
+            /**
+             * Cloudflare Access identifies people by email alone, so sessions and
+             * Google's subject go. SQLite can't drop a unique column, so users is
+             * rebuilt. Needs foreign_keys to be off: see below.
+             */
+            async up(db) {
+              await db.schema.dropTable("sessions").execute();
+              // Emails are now compared in lower case. If two users differ only
+              // by case, keep the first and give it the other's tasks.
+              const { rows: users } = await sql<{
+                id: number;
+                email: string;
+                name: string;
+              }>`select id, email, name from users order by id`.execute(db);
+              const kept = new Map<string, (typeof users)[number]>();
+              for (const user of users) {
+                const email = user.email.toLowerCase();
+                const first = kept.get(email);
+                if (!first) {
+                  kept.set(email, { ...user, email });
+                  continue;
+                }
+                for (const [table, columns] of [
+                  [
+                    "tasks",
+                    [
+                      "created_by",
+                      "updated_by",
+                      "completed_by",
+                      "responsible_by",
+                      "claimed_by",
+                    ],
+                  ],
+                  ["suggestions", ["created_by", "updated_by"]],
+                ] as const)
+                  for (const column of columns)
+                    await sql`update ${sql.table(table)} set ${sql.ref(column)} = ${first.id} where ${sql.ref(column)} = ${user.id}`.execute(
+                      db,
+                    );
+              }
+              const { rows: sequence } = await sql<{
+                seq: number;
+              }>`select seq from sqlite_sequence where name = 'users'`.execute(
+                db,
+              );
+              await db.schema
+                .createTable("users_new")
+                .addColumn("id", "integer", (c) =>
+                  c.primaryKey().autoIncrement(),
+                )
+                .addColumn("email", "text", (c) => c.notNull().unique())
+                .addColumn("name", "text", (c) => c.notNull())
+                .execute();
+              for (const { id, email, name } of kept.values())
+                await sql`insert into users_new (id, email, name) values (${id}, ${email}, ${name})`.execute(
+                  db,
+                );
+              await db.schema.dropTable("users").execute();
+              await db.schema
+                .alterTable("users_new")
+                .renameTo("users")
+                .execute();
+              // Never reuse the ID of a user who has been removed.
+              await sql`delete from sqlite_sequence where name = 'users'`.execute(
+                db,
+              );
+              for (const { seq } of sequence)
+                await sql`insert into sqlite_sequence (name, seq) values ('users', cast(${seq} as integer))`.execute(
+                  db,
+                );
+            },
+          },
         };
       },
     },
   });
   try {
+    sqlite.pragma("journal_mode = WAL");
+    // Migrations that rebuild a table need this off, and SQLite ignores the
+    // setting inside a transaction, so change it before BEGIN and after COMMIT.
+    // The check before COMMIT covers what it would have caught.
+    sqlite.pragma("foreign_keys = OFF");
     // Kysely doesn't run SQLite migrations in a transaction. Without one, a
     // failure part-way would leave a half-migrated database, and no snapshot is
     // taken first. SqliteDialect uses only this connection.
     sqlite.exec("BEGIN IMMEDIATE");
     const result = await migrator.migrateToLatest();
     if (result.error) throw result.error;
+    if ((sqlite.pragma("foreign_key_check") as unknown[]).length > 0)
+      throw new Error("The database has broken foreign keys");
     sqlite.exec("COMMIT");
+    sqlite.pragma("foreign_keys = ON");
     return { db };
   } catch (error) {
     if (sqlite.inTransaction) sqlite.exec("ROLLBACK");
     await db.destroy();
+    // Kysely only closes the connection if it has used it.
+    sqlite.close();
     throw error;
   }
 }

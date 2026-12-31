@@ -5,9 +5,8 @@ services:
     image: ${API_IMAGE:?Set API_IMAGE to the immutable API image tag}
     environment:
       PUBLIC_URL: ${PUBLIC_URL:?Set HTTPS PUBLIC_URL}
-      GOOGLE_CLIENT_ID: ${GOOGLE_CLIENT_ID:?Set GOOGLE_CLIENT_ID}
-      GOOGLE_CLIENT_SECRET: ${GOOGLE_CLIENT_SECRET:?Set GOOGLE_CLIENT_SECRET}
-      ALLOWLIST: ${ALLOWLIST:?Set ALLOWLIST}
+      ACCESS_TEAM_DOMAIN: ${ACCESS_TEAM_DOMAIN:?Set ACCESS_TEAM_DOMAIN}
+      ACCESS_AUD: ${ACCESS_AUD:?Set ACCESS_AUD}
     networks:
       cloudflare:
         aliases:

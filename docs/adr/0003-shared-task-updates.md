@@ -1,6 +1,6 @@
 # 0003. Shared task updates
 
-Status: accepted by the technical stakeholder.
+Status: accepted by the technical stakeholder. Superseded in part (how connections are authenticated and expire) by [0009](0009-homelab-hosting.md).
 
 Use the maintained MIT-licensed Fastify WebSocket plugin for immediate shared task updates. Each authenticated browser connects to `/api/events` using the session cookie and exact application origin. The API sends a `tasks-changed` notification after a successful database mutation. The browser then fetches the current task list through the REST API, including on reconnection.
 

@@ -3,15 +3,13 @@
   "private": true,
   "type": "module",
   "dependencies": {
-    "@fastify/cookie": "11.1.6",
     "@fastify/helmet": "13.2.1",
     "@fastify/static": "11.0.0",
     "@fastify/websocket": "11.3.8",
     "better-sqlite3": "13.2.0",
     "fastify": "5.12.10",
     "jose": "6.3.1",
-    "kysely": "0.29.10",
-    "openid-client": "6.9.1"
+    "kysely": "0.29.10"
   },
   "devDependencies": {
     "@types/better-sqlite3": "9.6.0",

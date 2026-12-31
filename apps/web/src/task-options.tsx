@@ -1,12 +1,20 @@
-import { useEffect, useId, useRef, useState, type ReactNode } from "react";
+import {
+  useEffect,
+  useId,
+  useRef,
+  useState,
+  type FormEvent,
+  type ReactNode,
+} from "react";
 
 interface DisclosureProps {
   label: string;
   groupLabel: string;
   icon: ReactNode;
   busy: boolean;
-  actions: { label: string; run: () => void }[];
-  accountName?: string;
+  className?: string;
+  /** What the open panel contains. close() also returns focus to the button. */
+  panel: (close: () => void) => ReactNode;
 }
 
 function ActionDisclosure({
@@ -14,8 +22,8 @@ function ActionDisclosure({
   groupLabel,
   icon,
   busy,
-  actions,
-  accountName,
+  className = "",
+  panel,
 }: DisclosureProps) {
   const [open, setOpen] = useState(false);
   const root = useRef<HTMLDivElement>(null);
@@ -39,11 +47,7 @@ function ActionDisclosure({
 
   return (
     <div
-      className={
-        accountName === undefined
-          ? "task-options"
-          : "task-options account-options"
-      }
+      className={`task-options ${className}`}
       ref={root}
       onBlur={(event) => {
         if (!event.currentTarget.contains(event.relatedTarget)) setOpen(false);
@@ -73,24 +77,12 @@ function ActionDisclosure({
           className="options-panel"
           id={id}
           role="group"
+          // Lets a click on text or padding keep focus inside the panel, so
+          // that it doesn't count as leaving.
+          tabIndex={-1}
           aria-label={groupLabel}
         >
-          {accountName !== undefined && (
-            <p className="account-name">{accountName}</p>
-          )}
-          {actions.map((action) => (
-            <button
-              className="option-action"
-              key={action.label}
-              disabled={busy}
-              onClick={() => {
-                close();
-                action.run();
-              }}
-            >
-              {action.label}
-            </button>
-          ))}
+          {panel(close)}
         </div>
       )}
     </div>
@@ -104,7 +96,7 @@ export function TaskOptions({
 }: {
   name: string;
   busy: boolean;
-  actions: DisclosureProps["actions"];
+  actions: { label: string; run: () => void }[];
 }) {
   return (
     <ActionDisclosure
@@ -112,28 +104,131 @@ export function TaskOptions({
       groupLabel={`Actions for ${name}`}
       icon={<span aria-hidden="true">⋯</span>}
       busy={busy}
-      actions={actions}
+      panel={(close) =>
+        actions.map((action) => (
+          <button
+            className="option-action"
+            key={action.label}
+            disabled={busy}
+            onClick={() => {
+              close();
+              action.run();
+            }}
+          >
+            {action.label}
+          </button>
+        ))
+      }
     />
   );
 }
 
-export function AccountOptions({
-  name,
-  busy,
-  onSignOut,
-}: {
+interface AccountProps {
   name: string;
   busy: boolean;
+  /** Resolves to a message if the name couldn't be saved. */
+  onRename: (name: string) => Promise<string | undefined>;
   onSignOut: () => void;
-}) {
+}
+
+export function AccountOptions(props: AccountProps) {
   return (
     <ActionDisclosure
       label="Account"
       groupLabel="Signed-in account"
       icon={<span className="account-icon" aria-hidden="true" />}
-      busy={busy}
-      accountName={name}
-      actions={[{ label: "Sign out", run: onSignOut }]}
+      busy={props.busy}
+      className="account-options"
+      panel={(close) => <AccountPanel {...props} close={close} />}
     />
+  );
+}
+
+/** Closing the panel unmounts this, which also discards an unsaved name. */
+function AccountPanel({
+  name,
+  busy,
+  onRename,
+  onSignOut,
+  close,
+}: AccountProps & { close: () => void }) {
+  const [draft, setDraft] = useState<string | null>(null);
+  const [error, setError] = useState("");
+  const input = useRef<HTMLInputElement>(null);
+  const editing = draft !== null;
+
+  useEffect(() => {
+    if (editing) input.current?.select();
+  }, [editing]);
+
+  async function save(event: FormEvent) {
+    event.preventDefault();
+    const trimmed = draft?.trim();
+    if (busy) return;
+    if (!trimmed) {
+      setError("Enter a name.");
+      input.current?.focus();
+      return;
+    }
+    setError("");
+    const problem = await onRename(trimmed);
+    // The panel may have been closed while the name was being saved.
+    if (!input.current) return;
+    if (problem) {
+      setError(problem);
+      input.current.focus();
+    } else close();
+  }
+
+  if (!editing)
+    return (
+      <>
+        <p className="account-name">{name}</p>
+        <button
+          className="option-action"
+          disabled={busy}
+          onClick={() => setDraft(name)}
+        >
+          Edit name
+        </button>
+        <button
+          className="option-action"
+          disabled={busy}
+          onClick={() => {
+            close();
+            onSignOut();
+          }}
+        >
+          Sign out
+        </button>
+      </>
+    );
+  return (
+    <form className="name-form" onSubmit={(event) => void save(event)}>
+      <label>
+        Your name
+        <input
+          ref={input}
+          required
+          maxLength={80}
+          autoComplete="name"
+          aria-describedby={error ? "name-error" : undefined}
+          value={draft}
+          onChange={(event) => setDraft(event.target.value)}
+        />
+      </label>
+      {error && (
+        <p className="error" id="name-error" role="alert">
+          {error}
+        </p>
+      )}
+      {/* Disabling a focused button would lose focus and close the panel. */}
+      <button className="primary" aria-disabled={busy}>
+        Save name
+      </button>
+      <button type="button" className="quiet" onClick={close}>
+        Cancel
+      </button>
+    </form>
   );
 }

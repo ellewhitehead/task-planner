@@ -1,6 +1,6 @@
 # 0007. Default responsibility and occurrence claims
 
-Status: implemented for evaluation in the next application demonstration. Superseded in part (pre-deployment and pre-migration snapshots) by [0009](0009-homelab-hosting.md).
+Status: implemented for evaluation in the next application demonstration. Superseded in part (the allowlist, and pre-deployment and pre-migration snapshots) by [0009](0009-homelab-hosting.md).
 
 Either household user can optionally assign a default responsibility when creating a task or edit the default responsibility of its outstanding occurrence. The selected user must have signed in and be on the configured allowlist. Recurring occurrences inherit the latest responsibility from their predecessor. Historical occurrences retain the responsibility that applied when they were resolved.
 

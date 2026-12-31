@@ -11,65 +11,33 @@ import { createApp } from "./app.js";
 
 const origin = "http://localhost:5173";
 
-async function signIn(
-  app: Awaited<ReturnType<typeof createApp>>,
-  account: string,
-) {
-  const login = await app.inject("/auth/login");
-  const attempt = login.cookies.find(
-    (cookie) => cookie.name === "login_attempt",
+type App = Awaited<ReturnType<typeof createApp>>;
+
+/** Signs in through the local stand-in for Cloudflare Access. */
+async function signIn(app: App, account: string) {
+  const response = await app.inject(`/test-access/login?account=${account}`);
+  assert.equal(response.statusCode, 302, response.body);
+  const cookie = response.cookies.find(
+    ({ name }) => name === "CF_Authorization",
   )!;
-  const issuer = new URL(String(login.headers.location));
-  issuer.searchParams.set("account", account);
-  const authorization = await app.inject(issuer.pathname + issuer.search);
-  const callback = new URL(String(authorization.headers.location));
-  return app.inject({
-    url: callback.pathname + callback.search,
-    cookies: { login_attempt: attempt.value },
-  });
+  return { CF_Authorization: cookie.value };
 }
 
-test("OIDC login, protected task workflow, completion and restart persistence", async () => {
+test("sign-in, protected task workflow, completion and restart persistence", async () => {
   const folder = await mkdtemp(join(tmpdir(), "household-test-"));
   const options = {
     database: join(folder, "test.sqlite"),
     origin,
-    testOidc: true,
+    testAccess: true,
     environment: "test",
   };
   let app = await createApp(options);
   try {
     assert.equal((await app.inject("/api/tasks")).statusCode, 401);
-    const login = await app.inject("/auth/login");
-    assert.equal(login.statusCode, 302);
-    const attempt = login.cookies.find(
-      (cookie) => cookie.name === "login_attempt",
-    )!;
-    const issuer = new URL(String(login.headers.location));
-    const chooser = await app.inject(issuer.pathname + issuer.search);
+    const chooser = await app.inject("/test-access/login");
     assert.equal(chooser.statusCode, 200);
     assert.match(chooser.body, /Demo user 2/);
-    issuer.searchParams.set("account", "first");
-    const authorization = await app.inject(issuer.pathname + issuer.search);
-    assert.equal(authorization.statusCode, 302);
-    const callbackUrl = new URL(String(authorization.headers.location));
-    const expired = await app.inject({
-      url: callbackUrl.pathname + callbackUrl.search,
-    });
-    assert.equal(expired.statusCode, 302);
-    assert.equal(expired.headers.location, "/?signin=expired");
-    assert.equal((await app.inject("/api/tasks")).statusCode, 401);
-    const callback = await app.inject({
-      url: callbackUrl.pathname + callbackUrl.search,
-      cookies: { login_attempt: attempt.value },
-    });
-    assert.equal(callback.statusCode, 302, callback.body);
-    const session = callback.cookies.find(
-      (cookie) => cookie.name === "session",
-    )!;
-    assert.equal(session.secure, true);
-    assert.equal(session.httpOnly, true);
-    const cookies = { session: session.value };
+    let cookies = await signIn(app, "first");
     assert.equal(
       (
         await app.inject({
@@ -107,36 +75,37 @@ test("OIDC login, protected task workflow, completion and restart persistence", 
     assert.equal(repeated.json().completed_at, complete.json().completed_at);
     await app.close();
     app = await createApp(options);
-    const listed = await app.inject({ url: "/api/tasks", cookies });
-    assert.equal(listed.statusCode, 200);
-    assert.deepEqual(listed.json(), [complete.json()]);
-    assert.equal(
-      (
-        await app.inject({
-          method: "POST",
-          url: "/api/logout",
-          cookies,
-          headers: { origin },
-        })
-      ).statusCode,
-      204,
-    );
+    // The stand-in signs with a new key each time it starts.
     assert.equal(
       (await app.inject({ url: "/api/tasks", cookies })).statusCode,
       401,
     );
+    cookies = await signIn(app, "first");
+    const listed = await app.inject({ url: "/api/tasks", cookies });
+    assert.equal(listed.statusCode, 200);
+    assert.deepEqual(listed.json(), [complete.json()]);
+    const signedOut = await app.inject({
+      url: "/cdn-cgi/access/logout",
+      cookies,
+    });
+    assert.equal(signedOut.headers.location, "/");
+    const cleared = signedOut.cookies.find(
+      ({ name }) => name === "CF_Authorization",
+    )!;
+    assert.equal(cleared.value, "");
+    assert.equal(cleared.maxAge, 0);
   } finally {
     await app.close();
     await rm(folder, { recursive: true, force: true });
   }
 });
 
-test("test issuer cannot be enabled in production", async () => {
+test("test sign-in cannot be enabled in production", async () => {
   await assert.rejects(
     createApp({
       database: ":memory:",
       origin,
-      testOidc: true,
+      testAccess: true,
       environment: "production",
     }),
   );
@@ -147,7 +116,7 @@ test("production prohibits an HTTP public URL", async () => {
     createApp({
       database: ":memory:",
       origin,
-      testOidc: false,
+      testAccess: false,
       environment: "production",
     }),
     /HTTPS PUBLIC_URL/,
@@ -175,11 +144,16 @@ test("serves only the packaged frontend, and has no job or backup endpoint", asy
     database: ":memory:",
     origin,
     environment: "test",
-    testOidc: true,
+    testAccess: true,
     webRoot,
   });
   try {
-    const frontend = await app.inject("/");
+    // Access asks people to sign in before the page loads.
+    const redirected = await app.inject("/");
+    assert.equal(redirected.statusCode, 302);
+    assert.equal(redirected.headers.location, "/test-access/login");
+    const cookies = await signIn(app, "first");
+    const frontend = await app.inject({ url: "/", cookies });
     assert.equal(frontend.statusCode, 200);
     assert.match(frontend.body, /Packaged frontend/);
     assert.equal(frontend.headers["cache-control"], "no-store");
@@ -219,7 +193,7 @@ test("task mutations require authentication and reject invalid input", async () 
   const app = await createApp({
     database: ":memory:",
     origin,
-    testOidc: true,
+    testAccess: true,
     environment: "test",
   });
   try {
@@ -230,10 +204,7 @@ test("task mutations require authentication and reject invalid input", async () 
       payload: "{",
     };
     assert.equal((await app.inject(malformed)).statusCode, 401);
-    const login = await signIn(app, "first");
-    const cookies = {
-      session: login.cookies.find((cookie) => cookie.name === "session")!.value,
-    };
+    const cookies = await signIn(app, "first");
     assert.equal((await app.inject({ ...malformed, cookies })).statusCode, 400);
     assert.equal(
       (
@@ -299,22 +270,14 @@ test(
     const app = await createApp({
       database: ":memory:",
       origin,
-      testOidc: true,
+      testAccess: true,
       environment: "test",
     });
     try {
-      const first = await signIn(app, "first");
-      const second = await signIn(app, "second");
-      assert.equal(first.statusCode, 302);
-      assert.equal(second.statusCode, 302);
-      const firstSession = first.cookies.find(
-        (cookie) => cookie.name === "session",
-      )!.value;
-      const secondSession = second.cookies.find(
-        (cookie) => cookie.name === "session",
-      )!.value;
-      const firstCookies = { session: firstSession };
-      const secondCookies = { session: secondSession };
+      const firstCookies = await signIn(app, "first");
+      const secondCookies = await signIn(app, "second");
+      const firstToken = firstCookies.CF_Authorization;
+      const secondToken = secondCookies.CF_Authorization;
       const firstUser = (
         await app.inject({ url: "/api/me", cookies: firstCookies })
       ).json();
@@ -322,14 +285,6 @@ test(
         await app.inject({ url: "/api/me", cookies: secondCookies })
       ).json();
       assert.notEqual(firstUser.id, secondUser.id);
-      for (const account of ["unlisted", "unverified", "changedSubject"]) {
-        const denied = await signIn(app, account);
-        assert.equal(denied.statusCode, 403);
-        assert.equal(
-          denied.cookies.some((cookie) => cookie.name === "session"),
-          false,
-        );
-      }
       await assert.rejects(
         app.injectWS("/api/events", { headers: { origin } }),
       );
@@ -337,15 +292,15 @@ test(
         app.injectWS("/api/events", {
           headers: {
             origin: "https://other.example",
-            cookie: `session=${firstSession}`,
+            cookie: `CF_Authorization=${firstToken}`,
           },
         }),
       );
       const firstSocket = await app.injectWS("/api/events", {
-        headers: { origin, cookie: `session=${firstSession}` },
+        headers: { origin, cookie: `CF_Authorization=${firstToken}` },
       });
       const secondSocket = await app.injectWS("/api/events", {
-        headers: { origin, cookie: `session=${secondSession}` },
+        headers: { origin, cookie: `CF_Authorization=${secondToken}` },
       });
       const createdNotification = once(secondSocket, "message");
       const created = await app.inject({
@@ -372,18 +327,13 @@ test(
       });
       assert.equal(completed.statusCode, 200);
       assert.equal(String((await completionNotification)[0]), "tasks-changed");
-      assert.equal(completed.json().completed_by_name, "Demo user 2");
+      assert.equal(completed.json().completed_by_name, "second");
       assert.deepEqual(
         (await app.inject({ url: "/api/tasks", cookies: firstCookies })).json(),
         [completed.json()],
       );
       const closed = once(secondSocket, "close");
-      await app.inject({
-        method: "POST",
-        url: "/api/logout",
-        cookies: secondCookies,
-        headers: { origin },
-      });
+      secondSocket.terminate();
       await closed;
       const firstClosed = once(firstSocket, "close");
       firstSocket.terminate();
@@ -398,19 +348,12 @@ test("recurring occurrences advance atomically, preserve history, support correc
   const app = await createApp({
     database: ":memory:",
     origin,
-    testOidc: true,
+    testAccess: true,
     environment: "test",
   });
   try {
-    const first = await signIn(app, "first");
-    const second = await signIn(app, "second");
-    const cookies = {
-      session: first.cookies.find((cookie) => cookie.name === "session")!.value,
-    };
-    const secondCookies = {
-      session: second.cookies.find((cookie) => cookie.name === "session")!
-        .value,
-    };
+    const cookies = await signIn(app, "first");
+    const secondCookies = await signIn(app, "second");
     const person = (
       await app.inject({ url: "/api/me", cookies: secondCookies })
     ).json().id;
@@ -782,34 +725,31 @@ test(
     const app = await createApp({
       database: ":memory:",
       origin,
-      testOidc: true,
+      testAccess: true,
       environment: "test",
     });
     try {
-      const first = await signIn(app, "first");
-      const firstCookies = {
-        session: first.cookies.find((cookie) => cookie.name === "session")!
-          .value,
-      };
+      const firstCookies = await signIn(app, "first");
       const socket = await app.injectWS("/api/events", {
-        headers: { origin, cookie: `session=${firstCookies.session}` },
+        headers: {
+          origin,
+          cookie: `CF_Authorization=${firstCookies.CF_Authorization}`,
+        },
       });
       const loginNotification = once(socket, "message");
-      const second = await signIn(app, "second");
+      const secondCookies = await signIn(app, "second");
+      // The first request creates the user.
+      await app.inject({ url: "/api/me", cookies: secondCookies });
       assert.equal(String((await loginNotification)[0]), "tasks-changed");
       const loginSocketClosed = once(socket, "close");
       socket.terminate();
       await loginSocketClosed;
-      const secondCookies = {
-        session: second.cookies.find((cookie) => cookie.name === "session")!
-          .value,
-      };
       const users = (
         await app.inject({ url: "/api/users", cookies: firstCookies })
       ).json();
       assert.deepEqual(
         users.map((user: { name: string }) => user.name),
-        ["Demo user 1", "Demo user 2"],
+        ["demo", "second"],
       );
       assert.deepEqual(Object.keys(users[0]).sort(), ["id", "name"]);
       const firstId = users[0].id;
@@ -839,7 +779,7 @@ test(
       });
       assert.equal(created.statusCode, 201, created.body);
       const task = created.json();
-      assert.equal(task.responsible_by_name, "Demo user 2");
+      assert.equal(task.responsible_by_name, "second");
       assert.equal(task.claimed_by, null);
       const action = (
         cookies: typeof firstCookies,
@@ -881,7 +821,7 @@ test(
       );
       const claim = await action(firstCookies, task.id, "claim", 0);
       assert.equal(claim.statusCode, 200);
-      assert.equal(claim.json().claimed_by_name, "Demo user 1");
+      assert.equal(claim.json().claimed_by_name, "demo");
       assert.equal(claim.json().responsible_by, secondId);
       assert.equal(
         (await action(secondCookies, task.id, "claim", 0)).statusCode,
@@ -892,7 +832,10 @@ test(
         409,
       );
       const takeoverSocket = await app.injectWS("/api/events", {
-        headers: { origin, cookie: `session=${firstCookies.session}` },
+        headers: {
+          origin,
+          cookie: `CF_Authorization=${firstCookies.CF_Authorization}`,
+        },
       });
       const takeoverNotification = once(takeoverSocket, "message");
       const takeover = await action(secondCookies, task.id, "take-over", 1);
@@ -1015,22 +958,14 @@ test(
     const options = {
       database: join(folder, "suggestions.sqlite"),
       origin,
-      testOidc: true,
+      testAccess: true,
       environment: "test",
     };
     let app = await createApp(options);
     try {
       assert.equal((await app.inject("/api/suggestions")).statusCode, 401);
-      const first = await signIn(app, "first");
-      const second = await signIn(app, "second");
-      const firstCookies = {
-        session: first.cookies.find((cookie) => cookie.name === "session")!
-          .value,
-      };
-      const secondCookies = {
-        session: second.cookies.find((cookie) => cookie.name === "session")!
-          .value,
-      };
+      let firstCookies = await signIn(app, "first");
+      let secondCookies = await signIn(app, "second");
       const list = async (cookies: typeof firstCookies) =>
         (await app.inject({ url: "/api/suggestions", cookies })).json() as {
           id: number;
@@ -1067,7 +1002,7 @@ test(
             method: "POST",
             url: "/api/suggestions",
             headers: { origin },
-            payload: { name: "No session" },
+            payload: { name: "Not signed in" },
           })
         ).statusCode,
         401,
@@ -1097,7 +1032,10 @@ test(
           400,
         );
       const socket = await app.injectWS("/api/events", {
-        headers: { origin, cookie: `session=${secondCookies.session}` },
+        headers: {
+          origin,
+          cookie: `CF_Authorization=${secondCookies.CF_Authorization}`,
+        },
       });
       const notice = once(socket, "message");
       const created = await send(firstCookies, "/api/suggestions", {
@@ -1164,6 +1102,8 @@ test(
       const beforeRestart = await list(firstCookies);
       await app.close();
       app = await createApp(options);
+      firstCookies = await signIn(app, "first");
+      secondCookies = await signIn(app, "second");
       assert.deepEqual(await list(secondCookies), beforeRestart);
       const enable = await send(
         firstCookies,

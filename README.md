@@ -11,11 +11,11 @@ pnpm install --frozen-lockfile
 pnpm dev
 ```
 
-Open http://localhost:5173 in Chrome for the local demo. Safari requires HTTPS to accept the secure session cookies, including on localhost. Choose a synthetic demo user, add a task and optionally set a due date. Select the circle next to a task to complete it. Stop the servers with Ctrl+C. Restarting the same command retains data in `demo.sqlite`.
+Open http://localhost:5173. Choose a demo user, add a task and optionally set a due date. Select the circle next to a task to complete it. Stop the servers with Ctrl+C. Restarting the same command retains data in `demo.sqlite`, but you need to sign in again.
 
-To verify shared access, open a regular Chrome window and an Incognito window at the same address and sign in as different demo users. Create a task in either window, then complete it in the other. The task list should update automatically in both windows via WebSocket notifications.
+To verify shared access, open a regular browser window and a private one at the same address and sign in as different demo users. Create a task in either window, then complete it in the other. The task list should update automatically in both windows via WebSocket notifications.
 
-The demo uses an explicitly enabled local synthetic OIDC provider. It performs a signed ID token exchange with state, nonce and PKCE. Use synthetic task information. Google credentials and deployment infrastructure are required for real shared access. The current increment is for local evaluation.
+The demo sign-in stands in for Cloudflare Access. It signs real tokens with a temporary key, and the API checks them as it does in deployment. It only starts on localhost, in development or test. Use synthetic task information.
 
 ## Checks
 
@@ -50,11 +50,19 @@ This uses the same API image as the production Compose configuration, with a loc
 docker compose up --build
 ```
 
-Open http://localhost:3000 in Chrome. The packaged frontend is served by the API. Use synthetic task data. A named Docker volume persists SQLite separately from the source-development demo database. Stop with Ctrl+C or use `docker compose down` to remove the containers while preserving their volumes.
+Open http://localhost:3000. The packaged frontend is served by the API. Use synthetic task data. A named Docker volume persists SQLite separately from the source-development demo database. Stop with Ctrl+C or use `docker compose down` to remove the containers while preserving their volumes.
 
 ## Production prerequisites
 
-The existing deployment server manages deployment orchestration, database backups and its own Cloudflare Tunnel. Obtain the Linux amd64 image published by successful CI for the intended Git SHA, and use the Compose files from that same commit. The image address is `ghcr.io/<owner>/<repository>:<full-commit-sha>` with a lower-case owner and repository. Record the registry digest from CI and use `ghcr.io/<owner>/<repository>@sha256:<digest>` for `API_IMAGE` to pin the exact published image independently of its tag. Keep the corresponding commit SHA with the deployment configuration. Configure the production environment outside Git using `.env.example` as a reference. Follow the [Google OAuth setup guide](docs/google-oauth-setup.md) for separate development and production clients. Never paste these values into source files or chat.
+The existing deployment server manages deployment orchestration, database backups and its own Cloudflare Tunnel. Obtain the Linux amd64 image published by successful CI for the intended Git SHA, and use the Compose files from that same commit. The image address is `ghcr.io/<owner>/<repository>:<full-commit-sha>` with a lower-case owner and repository. Record the registry digest from CI and use `ghcr.io/<owner>/<repository>@sha256:<digest>` for `API_IMAGE` to pin the exact published image independently of its tag. Keep the corresponding commit SHA with the deployment configuration. Configure the production environment outside Git using `.env.example` as a reference. Never paste these values into source files or chat.
+
+The application must be behind a Cloudflare Access application, which decides who can use it:
+
+- `ACCESS_TEAM_DOMAIN` is the team's hostname without `https://`, such as `my-team.cloudflareaccess.com`.
+- `ACCESS_AUD` is the Application Audience (AUD) tag of the Access application.
+- `PUBLIC_URL` is the address people open, such as `https://tasks.example.com`.
+
+The API does not start without them. Sign-in lasts as long as the session set in Access. See [ADR 0009](docs/adr/0009-homelab-hosting.md).
 
 The `cloudflare` external Docker network must already exist and contain the managed tunnel. Configure its application hostname to route to `http://household-maintenance-api:3000`. The production Compose configuration does not include a tunnel service or publish any container port to the host. Ensure Cloudflare HTTPS is configured as approved in the technical requirements.
 

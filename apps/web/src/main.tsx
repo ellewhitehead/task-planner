@@ -3,6 +3,7 @@ import { createRoot } from "react-dom/client";
 import type { components } from "../../../packages/shared/src/api";
 import { groupOutstandingTasks, localDate } from "./task-groups";
 import { SuggestionLibrary, suggestionRecurrence } from "./suggestion-library";
+import { SignedOut, signOutPath, type SignedOutReason } from "./signed-out";
 import { AccountOptions, TaskOptions } from "./task-options";
 import "./styles.css";
 
@@ -22,19 +23,29 @@ class ApiError extends Error {
 }
 
 async function api<T>(path: string, init?: RequestInit): Promise<T> {
-  const response = await fetch(`/api${path}`, init);
+  const response = await fetch(`/api${path}`, { ...init, redirect: "manual" });
+  // The API never redirects. When a sign-in expires, Cloudflare Access answers
+  // instead, with a redirect to its sign-in page.
+  const status = response.type === "opaqueredirect" ? 401 : response.status;
   if (!response.ok)
     throw new ApiError(
-      response.status,
-      response.status === 401
+      status,
+      status === 401
         ? "Sign in required"
-        : response.status === 409
+        : status === 409
           ? "This task has changed or the action is no longer available. Check the latest task list."
           : "Something went wrong. Please try again.",
     );
   return response.status === 204
     ? (undefined as T)
     : ((await response.json()) as T);
+}
+
+/** Why an error means the page has to be loaded again, if it does. */
+function signedOutReason(error: unknown): SignedOutReason | undefined {
+  if (!(error instanceof ApiError)) return;
+  if (error.status === 401) return "signed-out";
+  if (error.status === 403) return "no-email";
 }
 
 function displayDate(value: string) {
@@ -48,6 +59,8 @@ function displayDate(value: string) {
 function App() {
   const [user, setUser] = useState<User | null>(null);
   const [loading, setLoading] = useState(true);
+  const [signedOut, setSignedOut] = useState<SignedOutReason>("signed-out");
+  const signedIn = user !== null;
   const [tasks, setTasks] = useState<Task[]>([]);
   const [suggestions, setSuggestions] = useState<Suggestion[]>([]);
   const taskNameInput = useRef<HTMLInputElement>(null);
@@ -84,13 +97,7 @@ function App() {
     users: false,
     suggestions: false,
   });
-  const [error, setError] = useState(() =>
-    new URLSearchParams(window.location.search).get("signin") === "expired"
-      ? import.meta.env.DEV
-        ? "Sign-in expired. Please try again in Chrome for the local demo."
-        : "Sign-in expired. Please try signing in again."
-      : "",
-  );
+  const [error, setError] = useState("");
   useEffect(() => {
     if (view === "add") taskNameInput.current?.focus();
     else if (returnFocus.current) {
@@ -123,12 +130,7 @@ function App() {
         setUser(await api<User>("/me"));
         setTasks(await api<Task[]>("/tasks"));
       } catch (err) {
-        if (err instanceof ApiError && err.status === 401) {
-          setUser(null);
-          setTasks([]);
-        } else if (err instanceof Error) {
-          setError(err.message);
-        }
+        leave(signedOutReason(err) ?? "unavailable");
       } finally {
         setLoading(false);
       }
@@ -145,7 +147,7 @@ function App() {
     };
   }, []);
   useEffect(() => {
-    if (!user || loading) return;
+    if (!signedIn || loading) return;
     let socket: WebSocket;
     let retry: ReturnType<typeof setTimeout>;
     let stopped = false;
@@ -176,9 +178,9 @@ function App() {
       socket.close();
       setConnected(false);
     };
-  }, [user, loading]);
+  }, [signedIn, loading]);
   useEffect(() => {
-    if (!user || loading || busy) return;
+    if (!signedIn || loading || busy) return;
     const controller = new AbortController();
     type Resource = keyof typeof syncErrors;
     const retries: Partial<Record<Resource, ReturnType<typeof setTimeout>>> =
@@ -194,14 +196,10 @@ function App() {
         setSyncErrors((current) => ({ ...current, [resource]: false }));
       } catch (err) {
         if (controller.signal.aborted) return;
-        if (err instanceof ApiError && err.status === 401) {
+        const reason = signedOutReason(err);
+        if (reason) {
           controller.abort();
-          setUser(null);
-          setTasks([]);
-          setUsers([]);
-          setSuggestions([]);
-          setEditing(null);
-          setView("tasks");
+          leave(reason);
         } else {
           setSyncErrors((current) => ({ ...current, [resource]: true }));
           retries[resource] = setTimeout(
@@ -218,7 +216,45 @@ function App() {
       controller.abort();
       for (const retry of Object.values(retries)) clearTimeout(retry);
     };
-  }, [user, loading, busy, revision]);
+  }, [signedIn, loading, busy, revision]);
+  function leave(reason: SignedOutReason) {
+    setSignedOut(reason);
+    setUser(null);
+    setTasks([]);
+    setUsers([]);
+    setSuggestions([]);
+    setEditing(null);
+    setError("");
+    setView("tasks");
+    resetDraft();
+  }
+  function leaveIfSignedOut(err: unknown) {
+    const reason = signedOutReason(err);
+    // The API also refuses a change with 403 if it comes from another origin.
+    if (reason !== "signed-out") return false;
+    leave(reason);
+    return true;
+  }
+  /** Returns a message if the name couldn't be saved. */
+  async function rename(name: string) {
+    setBusy(true);
+    try {
+      const saved = await api<User>("/me", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ name }),
+      });
+      setUser(saved);
+      setUsers((current) =>
+        current.map((person) => (person.id === saved.id ? saved : person)),
+      );
+    } catch (err) {
+      if (leaveIfSignedOut(err)) return;
+      return err instanceof Error ? err.message : "Could not save your name.";
+    } finally {
+      setBusy(false);
+    }
+  }
   function resetDraft() {
     setName("");
     setDate("");
@@ -259,6 +295,7 @@ function App() {
       setTasks((current) => [task, ...current]);
       leaveAddView();
     } catch (err) {
+      if (leaveIfSignedOut(err)) return;
       setError(err instanceof Error ? err.message : "Could not add task.");
     } finally {
       setBusy(false);
@@ -305,6 +342,7 @@ function App() {
       );
       return true;
     } catch (err) {
+      if (leaveIfSignedOut(err)) return false;
       const conflict = err instanceof ApiError && err.status === 409;
       setError(
         conflict
@@ -380,6 +418,7 @@ function App() {
       await refreshAfterChange(updated);
       setEditing(null);
     } catch (err) {
+      if (leaveIfSignedOut(err)) return;
       const conflict =
         err instanceof ApiError && (err.status === 404 || err.status === 409);
       setError(
@@ -427,23 +466,6 @@ function App() {
           ? { responsible_by: editedResponsible }
           : { completion_date: actualDate, completed_by: actualPerson },
     );
-  }
-  async function logout() {
-    setBusy(true);
-    setError("");
-    try {
-      await api("/logout", { method: "POST" });
-      setUser(null);
-      setTasks([]);
-      setEditing(null);
-      setSuggestions([]);
-      setView("tasks");
-      resetDraft();
-    } catch (err) {
-      setError(err instanceof Error ? err.message : "Could not sign out.");
-    } finally {
-      setBusy(false);
-    }
   }
   const outstandingGroups = groupOutstandingTasks(tasks, today);
   const outstandingCount = outstandingGroups.reduce(
@@ -500,9 +522,13 @@ function App() {
                 </button>
               </nav>
               <AccountOptions
-                name={user.name}
+                name={
+                  users.find((person) => person.id === user.id)?.name ??
+                  user.name
+                }
                 busy={busy}
-                onSignOut={() => void logout()}
+                onRename={rename}
+                onSignOut={() => window.location.assign(signOutPath)}
               />
             </>
           ) : (
@@ -524,13 +550,7 @@ function App() {
         {loading ? (
           <p role="status">Loading…</p>
         ) : !user ? (
-          <section className="login panel">
-            <h1>Household maintenance</h1>
-            <p>Keep track of the things that need doing around the home.</p>
-            <a className="primary" href="/auth/login">
-              Sign in
-            </a>
-          </section>
+          <SignedOut reason={signedOut} />
         ) : (
           <>
             {(!connected || syncErrors.tasks) && (

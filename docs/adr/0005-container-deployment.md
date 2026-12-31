@@ -1,6 +1,6 @@
 # 0005. Container deployment
 
-Status: accepted by the technical stakeholder. Superseded in part (backups and jobs) by [0009](0009-homelab-hosting.md).
+Status: accepted by the technical stakeholder. Superseded in part (backups, jobs, sign-in and deployment) by [0009](0009-homelab-hosting.md).
 
 Build the API and frontend into one non-root Node image. The existing server schedules backup operations externally and runs the one-shot trigger inside the API container. The trigger sends an authenticated request to a separate job listener bound only to `127.0.0.1:3001` inside that container. The existing server manages the deployment and its own Cloudflare Tunnel on the external `cloudflare` network. The production application publishes no host ports; the tunnel uses `http://household-maintenance-api:3000`. The configured HTTPS public URL is authoritative for authentication and origin checks.
 

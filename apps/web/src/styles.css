@@ -467,6 +467,22 @@ a:focus-visible {
   border-bottom: 1px solid #edf0eb;
   overflow-wrap: anywhere;
 }
+.options-panel:focus {
+  outline: none;
+}
+.name-form {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 8px;
+  padding: 10px;
+}
+.name-form .error {
+  margin: 0;
+  font-size: 0.875rem;
+}
+.login h1:focus {
+  outline: none;
+}
 .signed-in-main {
   padding-top: 12px;
 }

@@ -29,17 +29,46 @@ export interface paths {
                         "application/json": components["schemas"]["User"];
                     };
                 };
-                /** @description Sign-in required */
-                401: {
+                401: components["responses"]["SignInRequired"];
+                403: components["responses"]["Forbidden"];
+                503: components["responses"]["KeysUnavailable"];
+            };
+        };
+        put?: never;
+        post: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path?: never;
+                cookie?: never;
+            };
+            requestBody: {
+                content: {
+                    "application/json": components["schemas"]["UpdateMe"];
+                };
+            };
+            responses: {
+                /** @description Signed-in user with the new name */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["User"];
+                    };
+                };
+                /** @description Invalid name */
+                400: {
                     headers: {
                         [name: string]: unknown;
                     };
                     content?: never;
                 };
+                401: components["responses"]["SignInRequired"];
+                403: components["responses"]["Forbidden"];
+                503: components["responses"]["KeysUnavailable"];
             };
         };
-        put?: never;
-        post?: never;
         delete?: never;
         options?: never;
         head?: never;
@@ -71,6 +100,9 @@ export interface paths {
                         "application/json": components["schemas"]["Task"][];
                     };
                 };
+                401: components["responses"]["SignInRequired"];
+                403: components["responses"]["Forbidden"];
+                503: components["responses"]["KeysUnavailable"];
             };
         };
         put?: never;
@@ -96,6 +128,9 @@ export interface paths {
                         "application/json": components["schemas"]["Task"];
                     };
                 };
+                401: components["responses"]["SignInRequired"];
+                403: components["responses"]["Forbidden"];
+                503: components["responses"]["KeysUnavailable"];
             };
         };
         delete?: never;
@@ -137,6 +172,8 @@ export interface paths {
                         "application/json": components["schemas"]["Task"];
                     };
                 };
+                401: components["responses"]["SignInRequired"];
+                403: components["responses"]["Forbidden"];
                 /** @description Task not found */
                 404: {
                     headers: {
@@ -151,39 +188,7 @@ export interface paths {
                     };
                     content?: never;
                 };
-            };
-        };
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/logout": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        put?: never;
-        post: {
-            parameters: {
-                query?: never;
-                header?: never;
-                path?: never;
-                cookie?: never;
-            };
-            requestBody?: never;
-            responses: {
-                /** @description Signed out */
-                204: {
-                    headers: {
-                        [name: string]: unknown;
-                    };
-                    content?: never;
-                };
+                503: components["responses"]["KeysUnavailable"];
             };
         };
         delete?: never;
@@ -225,6 +230,8 @@ export interface paths {
                         "application/json": components["schemas"]["Task"];
                     };
                 };
+                401: components["responses"]["SignInRequired"];
+                403: components["responses"]["Forbidden"];
                 /** @description Task not found */
                 404: {
                     headers: {
@@ -239,6 +246,7 @@ export interface paths {
                     };
                     content?: never;
                 };
+                503: components["responses"]["KeysUnavailable"];
             };
         };
         delete?: never;
@@ -280,6 +288,8 @@ export interface paths {
                         "application/json": components["schemas"]["Task"];
                     };
                 };
+                401: components["responses"]["SignInRequired"];
+                403: components["responses"]["Forbidden"];
                 /** @description Task not found */
                 404: {
                     headers: {
@@ -294,6 +304,7 @@ export interface paths {
                     };
                     content?: never;
                 };
+                503: components["responses"]["KeysUnavailable"];
             };
         };
         delete?: never;
@@ -335,6 +346,8 @@ export interface paths {
                         "application/json": components["schemas"]["Task"];
                     };
                 };
+                401: components["responses"]["SignInRequired"];
+                403: components["responses"]["Forbidden"];
                 /** @description Task not found */
                 404: {
                     headers: {
@@ -349,6 +362,7 @@ export interface paths {
                     };
                     content?: never;
                 };
+                503: components["responses"]["KeysUnavailable"];
             };
         };
         delete?: never;
@@ -390,6 +404,8 @@ export interface paths {
                         "application/json": components["schemas"]["Task"];
                     };
                 };
+                401: components["responses"]["SignInRequired"];
+                403: components["responses"]["Forbidden"];
                 /** @description Task not found */
                 404: {
                     headers: {
@@ -404,6 +420,7 @@ export interface paths {
                     };
                     content?: never;
                 };
+                503: components["responses"]["KeysUnavailable"];
             };
         };
         delete?: never;
@@ -437,6 +454,9 @@ export interface paths {
                         "application/json": components["schemas"]["User"][];
                     };
                 };
+                401: components["responses"]["SignInRequired"];
+                403: components["responses"]["Forbidden"];
+                503: components["responses"]["KeysUnavailable"];
             };
         };
         put?: never;
@@ -487,6 +507,8 @@ export interface paths {
                     };
                     content?: never;
                 };
+                401: components["responses"]["SignInRequired"];
+                403: components["responses"]["Forbidden"];
                 /** @description Task not found */
                 404: {
                     headers: {
@@ -501,6 +523,7 @@ export interface paths {
                     };
                     content?: never;
                 };
+                503: components["responses"]["KeysUnavailable"];
             };
         };
         delete?: never;
@@ -549,6 +572,8 @@ export interface paths {
                     };
                     content?: never;
                 };
+                401: components["responses"]["SignInRequired"];
+                403: components["responses"]["Forbidden"];
                 /** @description Task not found */
                 404: {
                     headers: {
@@ -563,6 +588,7 @@ export interface paths {
                     };
                     content?: never;
                 };
+                503: components["responses"]["KeysUnavailable"];
             };
         };
         delete?: never;
@@ -611,6 +637,8 @@ export interface paths {
                     };
                     content?: never;
                 };
+                401: components["responses"]["SignInRequired"];
+                403: components["responses"]["Forbidden"];
                 /** @description Task not found */
                 404: {
                     headers: {
@@ -625,6 +653,7 @@ export interface paths {
                     };
                     content?: never;
                 };
+                503: components["responses"]["KeysUnavailable"];
             };
         };
         delete?: never;
@@ -673,6 +702,8 @@ export interface paths {
                     };
                     content?: never;
                 };
+                401: components["responses"]["SignInRequired"];
+                403: components["responses"]["Forbidden"];
                 /** @description Task not found */
                 404: {
                     headers: {
@@ -687,6 +718,7 @@ export interface paths {
                     };
                     content?: never;
                 };
+                503: components["responses"]["KeysUnavailable"];
             };
         };
         delete?: never;
@@ -720,6 +752,9 @@ export interface paths {
                         "application/json": components["schemas"]["Suggestion"][];
                     };
                 };
+                401: components["responses"]["SignInRequired"];
+                403: components["responses"]["Forbidden"];
+                503: components["responses"]["KeysUnavailable"];
             };
         };
         put?: never;
@@ -752,6 +787,9 @@ export interface paths {
                     };
                     content?: never;
                 };
+                401: components["responses"]["SignInRequired"];
+                403: components["responses"]["Forbidden"];
+                503: components["responses"]["KeysUnavailable"];
             };
         };
         delete?: never;
@@ -800,6 +838,8 @@ export interface paths {
                     };
                     content?: never;
                 };
+                401: components["responses"]["SignInRequired"];
+                403: components["responses"]["Forbidden"];
                 /** @description Suggestion not found */
                 404: {
                     headers: {
@@ -814,6 +854,7 @@ export interface paths {
                     };
                     content?: never;
                 };
+                503: components["responses"]["KeysUnavailable"];
             };
         };
         delete?: never;
@@ -828,6 +869,9 @@ export interface components {
     schemas: {
         User: {
             id: number;
+            name: string;
+        };
+        UpdateMe: {
             name: string;
         };
         NewTask: {
@@ -909,7 +953,29 @@ export interface components {
             enabled: boolean;
         };
     };
-    responses: never;
+    responses: {
+        /** @description The Cloudflare Access token is missing, invalid or expired */
+        SignInRequired: {
+            headers: {
+                [name: string]: unknown;
+            };
+            content?: never;
+        };
+        /** @description The token has no email address, or a change came from another origin */
+        Forbidden: {
+            headers: {
+                [name: string]: unknown;
+            };
+            content?: never;
+        };
+        /** @description The Cloudflare Access keys can't be fetched, so sign-ins can't be checked */
+        KeysUnavailable: {
+            headers: {
+                [name: string]: unknown;
+            };
+            content?: never;
+        };
+    };
     parameters: never;
     requestBodies: never;
     headers: never;

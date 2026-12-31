@@ -1,15 +1,14 @@
 import { createApp } from "./app.js";
 
-const environment = process.env.NODE_ENV ?? "production";
-const testOidc = process.env.TEST_OIDC === "1";
 const app = await createApp({
   database: process.env.DATABASE_PATH ?? "household.sqlite",
   origin: process.env.PUBLIC_URL ?? "http://localhost:5173",
-  testOidc,
-  environment,
-  googleClientId: process.env.GOOGLE_CLIENT_ID,
-  googleClientSecret: process.env.GOOGLE_CLIENT_SECRET,
-  allowlist: process.env.ALLOWLIST?.split(",").map((email) => email.trim()),
+  environment: process.env.NODE_ENV ?? "production",
+  testAccess: process.env.TEST_ACCESS === "1",
+  access: {
+    teamDomain: process.env.ACCESS_TEAM_DOMAIN,
+    audience: process.env.ACCESS_AUD,
+  },
   webRoot: process.env.WEB_ROOT,
 });
 

@@ -6,7 +6,7 @@ export default defineConfig({
     viewport: { width: 360, height: 800 },
   },
   webServer: {
-    command: "TEST_OIDC=1 DATABASE_PATH=e2e.sqlite sh scripts/dev.sh",
+    command: "DATABASE_PATH=e2e.sqlite sh scripts/dev.sh",
     url: "http://localhost:5173",
     reuseExistingServer: false,
   },

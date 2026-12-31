@@ -1,27 +1,21 @@
-import Fastify, { LogController } from "fastify";
-import cookie from "@fastify/cookie";
+import Fastify, { LogController, type FastifyBaseLogger } from "fastify";
 import helmet from "@fastify/helmet";
 import websocket from "@fastify/websocket";
 import fastifyStatic from "@fastify/static";
 import { join } from "node:path";
 import type { WebSocket } from "ws";
-import * as oidc from "openid-client";
-import { createHash, randomBytes, randomUUID } from "node:crypto";
+import { randomUUID } from "node:crypto";
 import { nextDate } from "./recurrence.js";
 import { openDatabase } from "./db.js";
-import { registerTestIssuer, testAllowedEmails } from "./test-oidc.js";
+import {
+  accessHeader,
+  createAccessVerifier,
+  type AccessOptions,
+} from "./access.js";
+import { registerTestAccess } from "./test-access.js";
 import type { components } from "../../../packages/shared/src/api.js";
 import contract from "../../../packages/shared/openapi.json" with { type: "json" };
 
-const token = () => randomBytes(32).toString("base64url");
-const hash = (value: string) =>
-  createHash("sha256").update(value).digest("hex");
-const cookieOptions = {
-  httpOnly: true,
-  secure: true,
-  sameSite: "lax" as const,
-  path: "/",
-};
 function validDate(value: unknown): value is string {
   if (typeof value !== "string" || !/^\d{4}-\d{2}-\d{2}$/.test(value))
     return false;
@@ -31,17 +25,25 @@ function validDate(value: unknown): value is string {
     parsed.toISOString().slice(0, 10) === value
   );
 }
-const idleSeconds = 7 * 24 * 3600;
+/** The longest delay setTimeout accepts. Anything longer fires at once. */
+const longestTimeout = 2 ** 31 - 1;
+const longestName =
+  contract.components.schemas.UpdateMe.properties.name.maxLength;
+function nameFromEmail(email: string) {
+  const local = email.split("@")[0].trim();
+  return [...local].slice(0, longestName).join("") || "Household user";
+}
 
 export async function createApp(options: {
   database: string;
   origin: string;
-  testOidc: boolean;
   environment: string;
-  googleClientId?: string;
-  googleClientSecret?: string;
-  allowlist?: string[];
+  /** Signs in demo users locally, instead of using Cloudflare Access. */
+  testAccess: boolean;
+  access?: AccessOptions;
   webRoot?: string;
+  /** Receives the log lines. The default is stdout, or nothing in tests. */
+  logStream?: { write(line: string): void };
 }) {
   const url = new URL(options.origin);
   const origin = url.origin;
@@ -57,18 +59,23 @@ export async function createApp(options: {
   if (options.environment === "production" && url.protocol !== "https:")
     throw new Error("Production requires an HTTPS PUBLIC_URL");
   if (
-    options.testOidc &&
+    options.testAccess &&
     (!["test", "development"].includes(options.environment) ||
       new URL(origin).hostname !== "localhost")
   ) {
-    throw new Error("Test OIDC requires development/test and localhost");
+    throw new Error("TEST_ACCESS requires development/test and localhost");
   }
+  // Checks the settings before anything else starts.
+  const verifyAccess = options.testAccess
+    ? undefined
+    : createAccessVerifier(options.access ?? {});
   const app = Fastify({
-    logger: options.environment !== "test",
+    logger: options.logStream
+      ? { stream: options.logStream }
+      : options.environment !== "test",
     logController: new LogController({ disableRequestLogging: true }),
     ajv: { customOptions: { coerceTypes: false, removeAdditional: false } },
   });
-  await app.register(cookie);
   await app.register(helmet, {
     strictTransportSecurity: url.protocol === "https:",
     contentSecurityPolicy: {
@@ -83,35 +90,13 @@ export async function createApp(options: {
   app.addHook("onClose", async () => {
     await db.destroy();
   });
-  const allowed = new Set(
-    options.testOidc ? testAllowedEmails : (options.allowlist ?? []),
-  );
-  async function sessionUser(sessionKey: string) {
-    const user = await db
-      .selectFrom("sessions")
-      .innerJoin("users", "users.id", "sessions.user_id")
-      .select(["users.id", "users.name", "users.email"])
-      .where("token", "=", sessionKey)
-      .where("expires", ">", Date.now())
-      .executeTakeFirst();
-    return user && allowed.has(user.email) ? user : undefined;
-  }
   const connections = new Map<
     WebSocket,
-    { sessionKey: string; alive: boolean }
+    { alive: boolean; expiry?: NodeJS.Timeout }
   >();
-  async function notifyTasksChanged() {
-    for (const [socket, connection] of connections) {
-      try {
-        if (!(await sessionUser(connection.sessionKey))) {
-          socket.close(1008, "Session expired");
-        } else if (socket.readyState === socket.OPEN) {
-          socket.send("tasks-changed");
-        }
-      } catch {
-        socket.terminate();
-      }
-    }
+  function notifyTasksChanged() {
+    for (const socket of connections.keys())
+      if (socket.readyState === socket.OPEN) socket.send("tasks-changed");
   }
   const heartbeat = setInterval(() => {
     for (const [socket, connection] of connections) {
@@ -120,38 +105,22 @@ export async function createApp(options: {
         continue;
       }
       connection.alive = false;
-      void sessionUser(connection.sessionKey)
-        .then((user) => {
-          if (!user) socket.close(1008, "Session expired");
-          else if (socket.readyState === socket.OPEN) socket.ping();
-        })
-        .catch(() => socket.terminate());
+      if (socket.readyState === socket.OPEN) socket.ping();
     }
   }, 30_000);
   heartbeat.unref();
   app.addHook("preClose", async () => {
     clearInterval(heartbeat);
+    for (const connection of connections.values())
+      clearTimeout(connection.expiry);
+    // The WebSocket plugin has asked each client to close, and waits for the
+    // answers. A sleeping device may never answer, so don't let it hold up
+    // shutdown.
+    setTimeout(() => {
+      for (const socket of app.websocketServer.clients) socket.terminate();
+    }, 2000).unref();
   });
-  let config: oidc.Configuration;
-  if (options.testOidc) config = await registerTestIssuer(app, origin);
-  else {
-    if (
-      !options.googleClientId ||
-      !options.googleClientSecret ||
-      allowed.size === 0
-    )
-      throw new Error("Google sign-in configuration required");
-    config = await oidc.discovery(
-      new URL("https://accounts.google.com"),
-      options.googleClientId,
-      options.googleClientSecret,
-    );
-    oidc.enableNonRepudiationChecks(config);
-  }
-  const attempts = new Map<
-    string,
-    { state: string; nonce: string; verifier: string; expires: number }
-  >();
+  const verify = verifyAccess ?? (await registerTestAccess(app));
   app.get("/healthz", async () => ({ status: "ok" }));
   if (options.webRoot) {
     await app.register(fastifyStatic, { root: options.webRoot, serve: false });
@@ -166,169 +135,111 @@ export async function createApp(options: {
         .sendFile("index.html", { cacheControl: false }),
     );
   }
-  app.get("/auth/login", async (_request, reply) => {
-    const now = Date.now();
-    for (const [id, attempt] of attempts)
-      if (attempt.expires < now) attempts.delete(id);
-    const id = token();
-    const state = oidc.randomState();
-    const nonce = oidc.randomNonce();
-    const verifier = oidc.randomPKCECodeVerifier();
-    attempts.set(id, { state, nonce, verifier, expires: now + 600_000 });
-    reply.setCookie("login_attempt", id, { ...cookieOptions, maxAge: 600 });
-    return reply.redirect(
-      oidc
-        .buildAuthorizationUrl(config, {
-          redirect_uri: `${origin}/auth/callback`,
-          scope: "openid email profile",
-          state,
-          nonce,
-          code_challenge: await oidc.calculatePKCECodeChallenge(verifier),
-          code_challenge_method: "S256",
-        })
-        .toString(),
-    );
-  });
-  app.get("/auth/callback", async (request, reply) => {
-    const id = request.cookies.login_attempt ?? "";
-    const attempt = attempts.get(id);
-    attempts.delete(id);
-    reply.clearCookie("login_attempt", cookieOptions);
-    if (!attempt || attempt.expires < Date.now()) {
-      request.log.info({ event: "login_denied" }, "Login denied");
-      return reply.redirect("/?signin=expired");
-    }
-    try {
-      const response = await oidc.authorizationCodeGrant(
-        config,
-        new URL(request.url, origin),
-        {
-          expectedState: attempt.state,
-          expectedNonce: attempt.nonce,
-          pkceCodeVerifier: attempt.verifier,
-        },
-      );
-      const claims = response.claims();
-      if (
-        !claims ||
-        typeof claims.email !== "string" ||
-        claims.email_verified !== true ||
-        !allowed.has(claims.email)
-      ) {
-        request.log.info({ event: "login_denied" }, "Login denied");
-        return reply.code(403).send({ error: "Sign-in denied" });
-      }
-      const email = claims.email;
-      const subject = claims.sub;
-      const name =
-        typeof claims.name === "string" ? claims.name : "Household user";
-      const session = token();
-      const accepted = await db.transaction().execute(async (trx) => {
-        let user = await trx
-          .selectFrom("users")
-          .selectAll()
-          .where("email", "=", email)
-          .executeTakeFirst();
-        if (user && user.subject !== subject) return false;
-        const userChanged = !user || user.name !== name;
-        if (!user)
-          user = await trx
-            .insertInto("users")
-            .values({ email, subject, name })
-            .returningAll()
-            .executeTakeFirstOrThrow();
-        else if (user.name !== name)
-          await trx
-            .updateTable("users")
-            .set({ name })
-            .where("id", "=", user.id)
-            .execute();
-        if (request.cookies.session)
-          await trx
-            .deleteFrom("sessions")
-            .where("token", "=", hash(request.cookies.session))
-            .execute();
-        await trx
-          .insertInto("sessions")
-          .values({
-            token: hash(session),
-            user_id: user.id,
-            expires: Date.now() + idleSeconds * 1000,
-          })
-          .execute();
-        return { userChanged };
-      });
-      if (!accepted) {
-        request.log.info({ event: "login_denied" }, "Login denied");
-        return reply.code(403).send({ error: "Sign-in denied" });
-      }
-      reply.setCookie("session", session, {
-        ...cookieOptions,
-        maxAge: idleSeconds,
-      });
-      if (accepted.userChanged) await notifyTasksChanged();
-      request.log.info({ event: "login_success" }, "Login succeeded");
-      return reply.redirect("/");
-    } catch {
-      request.log.info({ event: "login_denied" }, "Login denied");
-      return reply.code(403).send({ error: "Sign-in denied" });
-    }
-  });
+  /** Access decides who may use the app, so anyone it lets in gets a user. */
+  async function findOrCreateUser(email: string, log: FastifyBaseLogger) {
+    const find = db
+      .selectFrom("users")
+      .select(["id", "name"])
+      .where("email", "=", email);
+    const existing = await find.executeTakeFirst();
+    if (existing) return existing;
+    // The page's first requests arrive together, so another may get here first.
+    const created = await db
+      .insertInto("users")
+      .values({ email, name: nameFromEmail(email) })
+      .onConflict((conflict) => conflict.column("email").doNothing())
+      .returning(["id", "name"])
+      .executeTakeFirst();
+    if (!created) return find.executeTakeFirstOrThrow();
+    log.info({ event: "login_success", userId: created.id }, "User created");
+    notifyTasksChanged();
+    return created;
+  }
   await app.register(
     async (api) => {
       api.addHook("onRequest", async (request, reply) => {
         reply.header("Cache-Control", "no-store");
-        const session = request.cookies.session;
-        const user = session && (await sessionUser(hash(session)));
-        if (!user) return reply.code(401).send({ error: "Sign in required" });
+        const signIn = await verify(request.headers[accessHeader]);
+        if (signIn.status === 503) {
+          request.log.error(
+            { event: "access_keys_unavailable", reason: signIn.reason },
+            "Couldn't check an Access token",
+          );
+          return reply
+            .code(503)
+            .send({ error: "Can't check sign-ins at the moment" });
+        }
+        if (signIn.status !== 200) {
+          request.log.warn(
+            { event: "login_denied", reason: signIn.reason },
+            "Login denied",
+          );
+          return reply.code(signIn.status).send({
+            error:
+              signIn.status === 401
+                ? "Sign in required"
+                : "No email address in the sign-in",
+          });
+        }
+        // Access identifies the browser with a cookie, so other sites could
+        // otherwise make changes or open sockets as the person using it.
         if (
           (request.headers.upgrade?.toLowerCase() === "websocket" ||
             !["GET", "HEAD", "OPTIONS"].includes(request.method)) &&
           request.headers.origin !== origin
         )
           return reply.code(403).send({ error: "Invalid request origin" });
-        request.user = { id: user.id, name: user.name };
-        // Passive task refreshes and socket connections do not extend idle sessions.
-        if (request.method === "GET" && request.url !== "/api/me") return;
-        await db
-          .updateTable("sessions")
-          .set({ expires: Date.now() + idleSeconds * 1000 })
-          .where("token", "=", hash(session))
-          .execute();
-        reply.setCookie("session", session, {
-          ...cookieOptions,
-          maxAge: idleSeconds,
-        });
+        request.user = await findOrCreateUser(signIn.email, request.log);
+        request.accessExpiresAt = signIn.expiresAt;
       });
       api.get("/events", { websocket: true }, (socket, request) => {
-        const connection = {
-          sessionKey: hash(request.cookies.session!),
+        const connection: { alive: boolean; expiry?: NodeJS.Timeout } = {
           alive: true,
         };
         connections.set(socket, connection);
+        const { accessExpiresAt } = request;
+        // The token is only checked when the socket opens, so close it once the
+        // token would be refused. The browser reconnects with a new one.
+        const closeAtExpiry = () => {
+          const remaining = accessExpiresAt - Date.now();
+          if (remaining <= 0) return socket.close(1008, "Sign-in expired");
+          connection.expiry = setTimeout(
+            closeAtExpiry,
+            Math.min(remaining, longestTimeout),
+          );
+          connection.expiry.unref();
+        };
+        closeAtExpiry();
         socket.on("pong", () => {
           connection.alive = true;
         });
         socket.on("message", () => socket.close(1008, "Read-only connection"));
-        socket.on("close", () => connections.delete(socket));
-        socket.on("error", () => {
+        socket.on("close", () => {
+          clearTimeout(connection.expiry);
           connections.delete(socket);
-          socket.terminate();
         });
+        // Terminating also emits "close".
+        socket.on("error", () => socket.terminate());
       });
       api.get("/me", async (request) => request.user);
-      api.post("/logout", async (request, reply) => {
-        const sessionKey = hash(request.cookies.session ?? "");
-        await db
-          .deleteFrom("sessions")
-          .where("token", "=", sessionKey)
-          .execute();
-        for (const [socket, connection] of connections) {
-          if (connection.sessionKey === sessionKey) socket.terminate();
-        }
-        reply.clearCookie("session", cookieOptions);
-        return reply.code(204).send();
-      });
+      api.post<{ Body: components["schemas"]["UpdateMe"] }>(
+        "/me",
+        { schema: { body: contract.components.schemas.UpdateMe } },
+        async (request, reply) => {
+          const name = request.body.name.trim();
+          if (!name) return reply.code(400).send({ error: "Enter a name" });
+          const { id } = request.user;
+          if (name !== request.user.name) {
+            await db
+              .updateTable("users")
+              .set({ name })
+              .where("id", "=", id)
+              .execute();
+            notifyTasksChanged();
+          }
+          return { id, name };
+        },
+      );
       const suggestionQuery = (database = db) =>
         database
           .selectFrom("suggestions")
@@ -388,7 +299,7 @@ export async function createApp(options: {
               .where("id", "=", row.id)
               .executeTakeFirstOrThrow();
           });
-          await notifyTasksChanged();
+          notifyTasksChanged();
           return reply.code(201).send(suggestionResponse(created));
         },
       );
@@ -453,7 +364,7 @@ export async function createApp(options: {
                   ? "Suggestion not found"
                   : "Suggestion has changed",
             });
-          await notifyTasksChanged();
+          notifyTasksChanged();
           return suggestionResponse(updated);
         },
       );
@@ -489,20 +400,14 @@ export async function createApp(options: {
       api.get("/tasks", async () =>
         taskQuery().orderBy("tasks.id", "desc").execute(),
       );
-      const allowedUser = async (database: typeof db, id: number) =>
+      const userExists = async (database: typeof db, id: number) =>
         !!(await database
           .selectFrom("users")
           .select("id")
           .where("id", "=", id)
-          .where("email", "in", [...allowed])
           .executeTakeFirst());
       api.get("/users", async () =>
-        db
-          .selectFrom("users")
-          .select(["id", "name"])
-          .where("email", "in", [...allowed])
-          .orderBy("name")
-          .execute(),
+        db.selectFrom("users").select(["id", "name"]).orderBy("name").execute(),
       );
       api.post<{ Body: components["schemas"]["NewTask"] }>(
         "/tasks",
@@ -539,7 +444,7 @@ export async function createApp(options: {
             return reply.code(400).send({ error: "Repeat date out of range" });
           const now = new Date().toISOString();
           const created = await db.transaction().execute(async (trx) => {
-            if (responsible !== null && !(await allowedUser(trx, responsible)))
+            if (responsible !== null && !(await userExists(trx, responsible)))
               return null;
             const task = await trx
               .insertInto("tasks")
@@ -570,7 +475,7 @@ export async function createApp(options: {
             return reply
               .code(400)
               .send({ error: "Select an available household member" });
-          await notifyTasksChanged();
+          notifyTasksChanged();
           return reply.code(201).send(created);
         },
       );
@@ -698,7 +603,7 @@ export async function createApp(options: {
                 action === "complete" ||
                 (action === "correct" && body?.completed_by !== undefined)
               ) {
-                if (!(await allowedUser(trx, person))) return 400;
+                if (!(await userExists(trx, person))) return 400;
               }
               const successor =
                 task.series_id && (action === "undo" || action === "correct")
@@ -731,7 +636,7 @@ export async function createApp(options: {
                 const responsible = body!.responsible_by ?? null;
                 if (
                   responsible !== null &&
-                  !(await allowedUser(trx, responsible))
+                  !(await userExists(trx, responsible))
                 )
                   return 400;
                 await trx
@@ -876,7 +781,7 @@ export async function createApp(options: {
                       ? "Task not found"
                       : "Invalid task change",
               });
-            await notifyTasksChanged();
+            notifyTasksChanged();
             return result;
           },
         );
@@ -890,5 +795,6 @@ export async function createApp(options: {
 declare module "fastify" {
   interface FastifyRequest {
     user: { id: number; name: string };
+    accessExpiresAt: number;
   }
 }

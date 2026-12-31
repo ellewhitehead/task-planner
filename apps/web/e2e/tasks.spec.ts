@@ -1,10 +1,25 @@
-import { test, expect } from "@playwright/test";
+import { test, expect, type Page } from "@playwright/test";
+
+/** Signs in through the local stand-in for Cloudflare Access, which shows its page first. */
+async function signIn(page: Page, account: string) {
+  await page.goto("/");
+  await page.getByRole("link", { name: account }).click();
+  await expect(
+    page.getByRole("navigation", { name: "Main navigation" }),
+  ).toBeVisible();
+  // Names are saved, so put back any that an earlier test changed.
+  const response = await page.request.post("/api/me", {
+    headers: { origin: new URL(page.url()).origin },
+    data: { name: account },
+  });
+  expect(response.ok()).toBe(true);
+  await page.reload();
+}
+
 test("sign in, add and complete a task in a narrow browser", async ({
   page,
 }) => {
-  await page.goto("/");
-  await page.getByRole("link", { name: "Sign in" }).click();
-  await page.getByRole("link", { name: "Demo user 1" }).click();
+  await signIn(page, "Demo user 1");
   const nav = page.getByRole("navigation", { name: "Main navigation" });
   await expect(nav).toBeVisible();
   await expect(page.getByText("Reconnecting to shared tasks…")).toHaveCount(0);
@@ -56,6 +71,10 @@ test("sign in, add and complete a task in a narrow browser", async ({
   await account.press("Enter");
   const accountMenu = page.getByRole("group", { name: "Signed-in account" });
   await expect(accountMenu).toContainText("Demo user 1");
+  await page.keyboard.press("Tab");
+  await expect(
+    accountMenu.getByRole("button", { name: "Edit name" }),
+  ).toBeFocused();
   await page.keyboard.press("Tab");
   await expect(
     accountMenu.getByRole("button", { name: "Sign out" }),
@@ -208,10 +227,10 @@ test("sign in, add and complete a task in a narrow browser", async ({
   await accountMenu
     .getByRole("button", { name: "Sign out", exact: true })
     .click();
-  await expect(page.getByRole("link", { name: "Sign in" })).toBeVisible();
-  await expect(nav).toHaveCount(0);
-  await page.reload();
-  await expect(page.getByRole("link", { name: "Sign in" })).toBeVisible();
+  const chooser = page.getByRole("heading", { name: "Choose a demo account" });
+  await expect(chooser).toBeVisible();
+  await page.goto("/");
+  await expect(chooser).toBeVisible();
 });
 
 test("two browsers see task changes without refreshing", async ({
@@ -223,12 +242,8 @@ test("two browsers see task changes without refreshing", async ({
   try {
     const firstPage = await first.newPage();
     const secondPage = await second.newPage();
-    await firstPage.goto("/");
-    await firstPage.getByRole("link", { name: "Sign in" }).click();
-    await firstPage.getByRole("link", { name: "Demo user 1" }).click();
-    await secondPage.goto("/");
-    await secondPage.getByRole("link", { name: "Sign in" }).click();
-    await secondPage.getByRole("link", { name: "Demo user 2" }).click();
+    await signIn(firstPage, "Demo user 1");
+    await signIn(secondPage, "Demo user 2");
     await expect(
       firstPage.getByRole("navigation", { name: "Main navigation" }),
     ).toBeVisible();
@@ -302,9 +317,7 @@ test("two browsers see task changes without refreshing", async ({
 test("create a recurring task, complete it and see the next occurrence and history", async ({
   page,
 }) => {
-  await page.goto("/");
-  await page.getByRole("link", { name: "Sign in" }).click();
-  await page.getByRole("link", { name: "Demo user 1" }).click();
+  await signIn(page, "Demo user 1");
   const name = `Recurring task ${Date.now()}`;
   await page.getByRole("button", { name: "Add task", exact: true }).click();
   await page.getByLabel("Task name").fill(name);
@@ -350,9 +363,7 @@ test("create a recurring task, complete it and see the next occurrence and histo
 test("configure and use suggestions without creating tasks automatically", async ({
   page,
 }) => {
-  await page.goto("/");
-  await page.getByRole("link", { name: "Sign in" }).click();
-  await page.getByRole("link", { name: "Demo user 1" }).click();
+  await signIn(page, "Demo user 1");
   await page.getByRole("button", { name: "Add task", exact: true }).click();
   await page.getByText("Suggested tasks", { exact: true }).click();
   const name = `Custom suggestion ${Date.now()}`;
@@ -424,9 +435,7 @@ test("shared tasks refresh independently when optional household data is unavail
       [firstPage, "Demo user 1"],
       [secondPage, "Demo user 2"],
     ] as const) {
-      await page.goto("/");
-      await page.getByRole("link", { name: "Sign in" }).click();
-      await page.getByRole("link", { name: account }).click();
+      await signIn(page, account);
       await expect(
         page.getByRole("navigation", { name: "Main navigation" }),
       ).toBeVisible();
@@ -484,6 +493,144 @@ test("shared tasks refresh independently when optional household data is unavail
     await expect(
       firstPage.getByText("Updating household members and suggestions…"),
     ).toHaveCount(0);
+  } finally {
+    await first.close();
+    await second.close();
+  }
+});
+
+test("an expired sign-in stops the app and asks for a new one", async ({
+  page,
+}) => {
+  await signIn(page, "Demo user 1");
+  // The token is accepted for 10 seconds after it expires.
+  await page.goto("/test-access/login?account=first&lifetime=-6");
+  await expect(
+    page.getByRole("navigation", { name: "Main navigation" }),
+  ).toBeVisible();
+  const again = page.getByRole("button", { name: "Sign in again" });
+  // Nothing is clicked: the server closes the socket, then refuses the token.
+  await expect(again).toBeVisible({ timeout: 10_000 });
+  await expect(page.getByRole("navigation")).toHaveCount(0);
+  let sockets = 0;
+  page.on("websocket", () => sockets++);
+  await page.waitForTimeout(3000);
+  expect(sockets).toBe(0);
+  await again.click();
+  await page.getByRole("link", { name: "Demo user 1" }).click();
+  await expect(
+    page.getByRole("navigation", { name: "Main navigation" }),
+  ).toBeVisible();
+});
+
+test("a redirect from Access counts as signed out, and other failures do not", async ({
+  page,
+}) => {
+  await signIn(page, "Demo user 1");
+  // Cloudflare answers with its own sign-in page, on another origin.
+  await page.route("**/api/tasks", (route) =>
+    route.request().method() === "POST"
+      ? route.fulfill({
+          status: 302,
+          headers: { location: "https://team.example.test/login" },
+        })
+      : route.fallback(),
+  );
+  await page.getByRole("button", { name: "Add task", exact: true }).click();
+  await page.getByLabel("Task name").fill("Never saved");
+  await page.getByRole("button", { name: "Create task", exact: true }).click();
+  await expect(
+    page.getByRole("button", { name: "Sign in again" }),
+  ).toBeVisible();
+  await page.unroute("**/api/tasks");
+
+  await page.route("**/api/me", (route) => route.fulfill({ status: 503 }));
+  await page.reload();
+  await expect(page.getByText("The app can’t be reached")).toBeVisible();
+  await page.unroute("**/api/me");
+  await page.getByRole("button", { name: "Try again" }).click();
+  await expect(
+    page.getByRole("navigation", { name: "Main navigation" }),
+  ).toBeVisible();
+
+  await page.goto("/test-access/login?account=service");
+  await expect(page.getByText("include an email address")).toBeVisible();
+  await page.getByRole("button", { name: "Sign out" }).click();
+  await expect(
+    page.getByRole("heading", { name: "Choose a demo account" }),
+  ).toBeVisible();
+});
+
+test("a changed name reaches the other browser", async ({
+  browser,
+  baseURL,
+}) => {
+  const viewport = { width: 360, height: 800 };
+  const first = await browser.newContext({ baseURL, viewport });
+  const second = await browser.newContext({ baseURL, viewport });
+  try {
+    const page = await first.newPage();
+    const other = await second.newPage();
+    await signIn(page, "Demo user 1");
+    await signIn(other, "Demo user 2");
+    const task = `Named task ${Date.now()}`;
+    await page.getByRole("button", { name: "Add task", exact: true }).click();
+    await page.getByLabel("Task name").fill(task);
+    await page
+      .getByLabel("Default responsibility")
+      .selectOption({ label: "Demo user 1" });
+    await page
+      .getByRole("button", { name: "Create task", exact: true })
+      .click();
+    const seen = other.getByRole("listitem").filter({ hasText: task });
+    await expect(seen).toContainText("Responsibility: Demo user 1");
+
+    const account = page.getByRole("button", { name: "Account", exact: true });
+    const menu = page.getByRole("group", { name: "Signed-in account" });
+    const input = menu.getByLabel("Your name");
+    await account.click();
+    await menu.getByRole("button", { name: "Edit name" }).click();
+    await expect(input).toBeFocused();
+    await expect(input).toHaveValue("Demo user 1");
+    expect(
+      await page.evaluate(() => document.documentElement.scrollWidth),
+    ).toBeLessThanOrEqual(360);
+    for (const control of [input, ...(await menu.getByRole("button").all())]) {
+      const box = (await control.boundingBox())!;
+      expect(box.x).toBeGreaterThanOrEqual(0);
+      expect(box.x + box.width).toBeLessThanOrEqual(360);
+      expect(box.height).toBeGreaterThanOrEqual(40);
+    }
+
+    // Clicking the label or the padding doesn't close the form.
+    await menu.getByText("Your name").click();
+    await menu.click({ position: { x: 3, y: 3 } });
+    await expect(input).toBeVisible();
+    await page.keyboard.press("Escape");
+    await expect(menu).toHaveCount(0);
+    await expect(account).toBeFocused();
+
+    await account.click();
+    await menu.getByRole("button", { name: "Edit name" }).click();
+    await input.fill("   ");
+    await menu.getByRole("button", { name: "Save name" }).click();
+    await expect(menu.getByRole("alert")).toHaveText("Enter a name.");
+    await page.route("**/api/me", (route) => route.fulfill({ status: 500 }));
+    await input.fill("  Robin  ");
+    await input.press("Enter");
+    await expect(menu.getByRole("alert")).toContainText("went wrong");
+    await expect(input).toBeFocused();
+    await page.unroute("**/api/me");
+    await menu.getByRole("button", { name: "Save name" }).click();
+    await expect(menu).toHaveCount(0);
+    await expect(account).toBeFocused();
+
+    await expect(seen).toContainText("Responsibility: Robin");
+    await account.click();
+    await expect(menu).toContainText("Robin");
+    await page.reload();
+    await account.click();
+    await expect(menu).toContainText("Robin");
   } finally {
     await first.close();
     await second.close();

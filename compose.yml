@@ -6,11 +6,10 @@ services:
       dockerfile: deploy/api.Dockerfile
     environment:
       NODE_ENV: production
-      TEST_OIDC: "0"
+      TEST_ACCESS: "0"
       PUBLIC_URL: ${PUBLIC_URL:-}
-      GOOGLE_CLIENT_ID: ${GOOGLE_CLIENT_ID:-}
-      GOOGLE_CLIENT_SECRET: ${GOOGLE_CLIENT_SECRET:-}
-      ALLOWLIST: ${ALLOWLIST:-}
+      ACCESS_TEAM_DOMAIN: ${ACCESS_TEAM_DOMAIN:-}
+      ACCESS_AUD: ${ACCESS_AUD:-}
     volumes:
       - database:/data
     healthcheck:

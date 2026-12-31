@@ -24,7 +24,7 @@ During the pre-deployment development phase, direct commits and pushes to `main`
 
 - The repository will be public. Keep the private handover, personal data, credentials, real environment files and private infrastructure details out of source control, logs and images. Use synthetic test users and tasks.
 - Use a single API process as the SQLite writer. Enable WAL, foreign keys and busy timeout. Use transactions and constraints to preserve shared-data integrity.
-- Enforce sessions centrally, verify Google OIDC identity and allowlisted verified emails, pin the subject, and protect state-changing requests against CSRF. Local automated testing uses an explicitly environment-gated test OIDC stub. Never introduce an auth bypass.
+- Verify the Cloudflare Access token centrally on every API request, and never trust the plain email header. Protect state-changing requests and WebSocket upgrades with the origin check. Local automated testing uses an explicitly environment-gated stand-in that signs real tokens. Never introduce an auth bypass.
 - Keep dependencies minimal, maintained, permissively licensed and pinned. Lock the dependency graph. Ask before installing tools, escalating permissions, accessing credentials or personal files, publishing repositories or deploying.
 - Use the delivery workflow above and Conventional Commits. Keep `main` deployable.
 - The server that hosts the application backs up its database. Do not add backup or scheduled-job code to the application without an ADR. See `docs/adr/0009-homelab-hosting.md`.

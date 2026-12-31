@@ -6,7 +6,7 @@
   },
   "security": [
     {
-      "session": []
+      "access": []
     }
   ],
   "paths": {
@@ -24,7 +24,49 @@
             }
           },
           "401": {
-            "description": "Sign-in required"
+            "$ref": "#/components/responses/SignInRequired"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "503": {
+            "$ref": "#/components/responses/KeysUnavailable"
+          }
+        }
+      },
+      "post": {
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/UpdateMe"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Signed-in user with the new name",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/User"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid name"
+          },
+          "401": {
+            "$ref": "#/components/responses/SignInRequired"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "503": {
+            "$ref": "#/components/responses/KeysUnavailable"
           }
         }
       }
@@ -44,6 +86,15 @@
                 }
               }
             }
+          },
+          "401": {
+            "$ref": "#/components/responses/SignInRequired"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "503": {
+            "$ref": "#/components/responses/KeysUnavailable"
           }
         }
       },
@@ -68,6 +119,15 @@
                 }
               }
             }
+          },
+          "401": {
+            "$ref": "#/components/responses/SignInRequired"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "503": {
+            "$ref": "#/components/responses/KeysUnavailable"
           }
         }
       }
@@ -102,6 +162,15 @@
           },
           "409": {
             "description": "Stale or invalid change"
+          },
+          "401": {
+            "$ref": "#/components/responses/SignInRequired"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "503": {
+            "$ref": "#/components/responses/KeysUnavailable"
           }
         },
         "requestBody": {
@@ -111,15 +180,6 @@
                 "$ref": "#/components/schemas/Completion"
               }
             }
-          }
-        }
-      }
-    },
-    "/api/logout": {
-      "post": {
-        "responses": {
-          "204": {
-            "description": "Signed out"
           }
         }
       }
@@ -164,6 +224,15 @@
           },
           "409": {
             "description": "Stale or invalid change"
+          },
+          "401": {
+            "$ref": "#/components/responses/SignInRequired"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "503": {
+            "$ref": "#/components/responses/KeysUnavailable"
           }
         }
       }
@@ -208,6 +277,15 @@
           },
           "409": {
             "description": "Stale or invalid change"
+          },
+          "401": {
+            "$ref": "#/components/responses/SignInRequired"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "503": {
+            "$ref": "#/components/responses/KeysUnavailable"
           }
         }
       }
@@ -252,6 +330,15 @@
           },
           "409": {
             "description": "Stale or invalid change"
+          },
+          "401": {
+            "$ref": "#/components/responses/SignInRequired"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "503": {
+            "$ref": "#/components/responses/KeysUnavailable"
           }
         }
       }
@@ -296,6 +383,15 @@
           },
           "409": {
             "description": "Stale or invalid change"
+          },
+          "401": {
+            "$ref": "#/components/responses/SignInRequired"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "503": {
+            "$ref": "#/components/responses/KeysUnavailable"
           }
         }
       }
@@ -315,6 +411,15 @@
                 }
               }
             }
+          },
+          "401": {
+            "$ref": "#/components/responses/SignInRequired"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "503": {
+            "$ref": "#/components/responses/KeysUnavailable"
           }
         }
       }
@@ -362,6 +467,15 @@
           },
           "400": {
             "description": "Invalid user or input"
+          },
+          "401": {
+            "$ref": "#/components/responses/SignInRequired"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "503": {
+            "$ref": "#/components/responses/KeysUnavailable"
           }
         }
       }
@@ -409,6 +523,15 @@
           },
           "400": {
             "description": "Invalid user or input"
+          },
+          "401": {
+            "$ref": "#/components/responses/SignInRequired"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "503": {
+            "$ref": "#/components/responses/KeysUnavailable"
           }
         }
       }
@@ -456,6 +579,15 @@
           },
           "400": {
             "description": "Invalid user or input"
+          },
+          "401": {
+            "$ref": "#/components/responses/SignInRequired"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "503": {
+            "$ref": "#/components/responses/KeysUnavailable"
           }
         }
       }
@@ -503,6 +635,15 @@
           },
           "400": {
             "description": "Invalid user or input"
+          },
+          "401": {
+            "$ref": "#/components/responses/SignInRequired"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "503": {
+            "$ref": "#/components/responses/KeysUnavailable"
           }
         }
       }
@@ -522,6 +663,15 @@
                 }
               }
             }
+          },
+          "401": {
+            "$ref": "#/components/responses/SignInRequired"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "503": {
+            "$ref": "#/components/responses/KeysUnavailable"
           }
         }
       },
@@ -549,6 +699,15 @@
           },
           "400": {
             "description": "Invalid suggestion"
+          },
+          "401": {
+            "$ref": "#/components/responses/SignInRequired"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "503": {
+            "$ref": "#/components/responses/KeysUnavailable"
           }
         }
       }
@@ -596,6 +755,15 @@
           },
           "409": {
             "description": "Stale suggestion"
+          },
+          "401": {
+            "$ref": "#/components/responses/SignInRequired"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "503": {
+            "$ref": "#/components/responses/KeysUnavailable"
           }
         }
       }
@@ -603,10 +771,11 @@
   },
   "components": {
     "securitySchemes": {
-      "session": {
+      "access": {
         "type": "apiKey",
-        "in": "cookie",
-        "name": "session"
+        "in": "header",
+        "name": "Cf-Access-Jwt-Assertion",
+        "description": "Token signed by Cloudflare Access, which adds this header to each request. Verified for signature, issuer, audience and expiry."
       }
     },
     "schemas": {
@@ -619,6 +788,18 @@
           },
           "name": {
             "type": "string"
+          }
+        }
+      },
+      "UpdateMe": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["name"],
+        "properties": {
+          "name": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 80
           }
         }
       },
@@ -916,6 +1097,17 @@
             "type": "boolean"
           }
         }
+      }
+    },
+    "responses": {
+      "SignInRequired": {
+        "description": "The Cloudflare Access token is missing, invalid or expired"
+      },
+      "Forbidden": {
+        "description": "The token has no email address, or a change came from another origin"
+      },
+      "KeysUnavailable": {
+        "description": "The Cloudflare Access keys can't be fetched, so sign-ins can't be checked"
       }
     }
   }
