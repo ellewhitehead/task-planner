@@ -18,13 +18,14 @@ For each complete work item, the coordinating agent:
 3. Resolves findings with the implementation agent, verifies the resulting changes with both reviewers and reruns the applicable checks before marking the item complete.
 4. Inspects the exact changes to be committed for private data, secrets and unrelated work. Commits the completed item to `main` using a Conventional Commit. Pushes to `main` once an authorised remote has been configured. Only the coordinating agent commits or pushes.
 
-During the pre-deployment development phase, direct commits and pushes to `main`, including an authorised public remote, are agreed temporary exceptions to the branch and PR requirements in DEV-1 and REPO-3. Keep `main` deployable and retain all other testing, review and security requirements. Before public publication, verify that the repository and its history contain no private information and configure the other public-repository security controls in REPO-3. Before enabling external deployment automation or production use, configure the protected branch, PR and CI workflow required by REPO-3, DEV-1 and DEV-2. See `docs/adr/0004-agent-review-workflow.md`.
+Agreed work items are committed and pushed directly to `main`. **A push to `main` reaches the server about 5 minutes after CI passes, with no further review**, and a change to `compose.yml` is deployed even if CI fails. Complete the review above and run the checks before pushing. Whether `main` should require pull requests in production is an open decision in `TECHNICAL_SPEC.md`. See `docs/adr/0004-agent-review-workflow.md` and `docs/adr/0009-homelab-hosting.md`.
 
 ## Boundaries
 
-- The repository will be public. Keep the private handover, personal data, credentials, real environment files and private infrastructure details out of source control, logs and images. Use synthetic test users and tasks.
+- The repository and its container image are public. Keep the private handover, personal data, credentials, real environment files and private infrastructure details out of source control, logs and images. Use synthetic test users and tasks.
 - Use a single API process as the SQLite writer. Enable WAL, foreign keys and busy timeout. Use transactions and constraints to preserve shared-data integrity.
 - Verify the Cloudflare Access token centrally on every API request, and never trust the plain email header. Protect state-changing requests and WebSocket upgrades with the origin check. Local automated testing uses an explicitly environment-gated stand-in that signs real tokens. Never introduce an auth bypass.
+- `compose.yml` is the production file. Do not add ports, networks, a container name, a build or test settings to it, and do not add a `compose.override.yml`. Local settings go in `compose.dev.yml`.
 - Keep dependencies minimal, maintained, permissively licensed and pinned. Lock the dependency graph. Ask before installing tools, escalating permissions, accessing credentials or personal files, publishing repositories or deploying.
 - Use the delivery workflow above and Conventional Commits. Keep `main` deployable.
 - The server that hosts the application backs up its database. Do not add backup or scheduled-job code to the application without an ADR. See `docs/adr/0009-homelab-hosting.md`.

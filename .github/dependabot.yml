@@ -1,0 +1,64 @@
+# The auto-merge job in workflows/ci.yml merges npm and Docker updates that pass CI and are clearly a minor or a patch,
+# and they then reach the server. Majors, minors of 0.x packages and GitHub Actions updates wait for a person.
+version: 2
+updates:
+  # Also covers pnpm. It doesn't update packageManager in package.json, so change that by hand.
+  - package-ecosystem: npm
+    directory: /
+    schedule:
+      interval: weekly
+    # Time for a bad release to be noticed and withdrawn. Security updates don't wait.
+    cooldown:
+      default-days: 3
+    commit-message:
+      prefix: build
+      include: scope
+    groups:
+      npm-minor-and-patch:
+        update-types: [minor, patch]
+        # A minor update of a 0.x package waits for a person, and would hold back everything else in the group.
+        exclude-patterns: [kysely]
+      # One pull request for every open security fix. Separate ones would all fail CI, because each would leave the others'
+      # vulnerabilities for pnpm audit to find. No update-types here: Dependabot compares those with a package's newest
+      # version, not with the fix, so it would leave out fixes for any package that also has a newer major.
+      npm-security:
+        applies-to: security-updates
+        patterns: ["*"]
+    ignore:
+      # typescript-eslint requires a version below 6.1.0. Patches of 6.0 still come through.
+      - dependency-name: typescript
+        update-types: [version-update:semver-major, version-update:semver-minor]
+      # Should match the major version of Node.
+      - dependency-name: "@types/node"
+        update-types: [version-update:semver-major]
+
+  # Node, in deploy/api.Dockerfile
+  - package-ecosystem: docker
+    directory: /deploy
+    schedule:
+      interval: weekly
+    cooldown:
+      default-days: 3
+    commit-message:
+      prefix: build
+      include: scope
+    groups:
+      node-minor-and-patch:
+        update-types: [minor, patch]
+    ignore:
+      # Move between LTS versions by hand, along with .node-version, engines and @types/node.
+      - dependency-name: node
+        update-types: [version-update:semver-major]
+
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: weekly
+    cooldown:
+      default-days: 3
+    commit-message:
+      prefix: ci
+      include: scope
+    groups:
+      actions-minor-and-patch:
+        update-types: [minor, patch]

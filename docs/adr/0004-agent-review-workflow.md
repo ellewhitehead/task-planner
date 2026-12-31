@@ -1,6 +1,6 @@
 # 0004. Agent review workflow
 
-Status: accepted for the initial development phase by the technical stakeholder.
+Status: accepted for the initial development phase by the technical stakeholder. Superseded in part (protecting `main` before deployment) by [0009](0009-homelab-hosting.md).
 
 Use three separate agents for each work item: one implements the change, one reviews the code and one reviews compliance with the agreed requirements. The coordinating agent resolves findings, verifies the checks and commits each completed item to `main` using a Conventional Commit. Once an authorised remote exists, push completed items to `main`.
 

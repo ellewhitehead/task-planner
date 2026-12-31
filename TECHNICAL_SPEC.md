@@ -15,7 +15,7 @@
   - No secrets, real env files, user emails, hostnames of private infra, or personal data in the repo, its history, CI logs or images. `.env.example` uses placeholders only. Secret scanning + push protection enabled.
   - Config values that identify users or infrastructure (Access team domain and audience, tunnel token) live only on the host.
   - Forked-PR workflows MUST NOT have access to secrets; avoid `pull_request_target` with untrusted checkout. Workflow `GITHUB_TOKEN` permissions default to read-only, elevated per job.
-  - `main` is protected (PR + CI required, no force-push, restricted who can update) before production use. All maintainers use 2FA. Write access to the repo may be equivalent to code execution on production, so keep it minimal.
+  - A ruleset on `main` blocks force pushes and deletion before the server follows the repository. Requiring PRs is an open decision (section 9). All maintainers use 2FA. Write access to the repo is equivalent to code execution on production, because pushes to `main` deploy without further review, so keep it minimal.
   - Container images are published to GHCR as public packages and MUST contain no secrets.
 
 ## 3. Stack
@@ -46,21 +46,21 @@
 
 ## 5. Deployment (Docker Compose)
 
-- **DEP-1** `docker compose up` MUST work locally and in deployment from the same files; differences only via env/override file (`compose.override.yml` for dev).
-- **DEP-2** Service: `api` (serves built frontend; SQLite file on a named volume). The existing server backs up the database (see NFR-3). Deployment uses the existing externally managed `cloudflared` container on the external Docker network `cloudflare`. No DB or proxy container in the application stack.
-- **DEP-3** Local: `http://localhost` with the test-only stand-in for Access (`TEST_ACCESS=1`). Deployed: public hostname routed by Cloudflare Tunnel, HTTPS, behind a Cloudflare Access application.
+- **DEP-1** Deployment uses `compose.yml` alone. The local demo adds `compose.dev.yml` to it, named explicitly (`docker compose -f compose.yml -f compose.dev.yml up --build`), and MUST work without any production settings. No development file may be loaded automatically (no `compose.override.yml`).
+- **DEP-2** Service: `api` (serves built frontend; SQLite file `household.sqlite` on the named volume `data`). The existing server backs up the database (see NFR-3) and provides the proxy and tunnel. `compose.yml` MUST NOT set `ports`, `networks` or `container_name`, because the server finds the app and its volume by their default names. No DB or proxy container in the application stack.
+- **DEP-3** Local: `http://localhost` with the test-only stand-in for Access (`TEST_ACCESS=1`). Deployed: public hostname routed by the server's Cloudflare Tunnel and proxy, HTTPS, behind a Cloudflare Access application.
 - **DEP-3a** Behind the tunnel the app sees plain HTTP. It MUST use a configured HTTPS `PUBLIC_URL` for origin checks. The application does not trust forwarded proxy headers, except the Access token, which it verifies. Tunnel token is a secret.
-- **DEP-4** One API image built once in CI, tagged by git SHA; same image runs everywhere. Config via env (12-factor). Secrets via env/file outside git; `.env.example` committed, `.env` ignored.
-- **DEP-5** Containers: non-root, minimal base image, healthchecks, `restart: unless-stopped`. No ports are published to the host in deployment; the app is reachable only through the tunnel (locally, `api` publishes one port on localhost).
+- **DEP-4** One API image built once per `main` commit in CI, tested, then published with the tags `main` and `sha-<first 7 characters of the commit>`. The image that was tested is the image that is published. Config via env (12-factor). Secrets via env/file outside git; `.env.example` committed, `.env` ignored.
+- **DEP-5** Containers: non-root, minimal base image, healthchecks, `restart: unless-stopped`, read-only root filesystem, no Linux capabilities, `no-new-privileges`. No ports are published to the host in deployment; the app is reachable only through the server's proxy (locally, `api` publishes one port on localhost).
 - **DEP-6** Migrations run automatically and idempotently on `api` start, before serving traffic; versioned, forward-only. Pending migrations are applied in one transaction, so a failure leaves the database as it was. No snapshot is taken first (ADR 0009).
 - **DEP-7** Deploy target host is an existing single server. Its deployment orchestration is managed outside this repository.
 
 ### Deployment orchestration
 
-- **CD-1** The existing server manages deployment orchestration outside this repository. No application-specific deployment agent, moving Git tag or polling service is required.
-- **CD-2** CI runs the required tests and builds each public container image once, with immutable Git SHA tags. Images and their contents MUST contain no secrets.
-- **CD-3** Before replacing a production version, the deployment infrastructure MUST verify the new version using `/healthz`. Keep image and Compose configuration versions aligned and migrations backward-compatible with the previous version; otherwise recovery requires the last nightly backup (NFR-3).
-- **CD-4** Deployment, backup and recovery outcomes MUST be visible to the agreed monitoring destination. The existing server's deployment and monitoring integration is to be confirmed before production.
+- **CD-1** The existing server manages deployment outside this repository. It checks every 5 minutes for a new `main` image and for changes to `compose.yml` on `main`, and deploys them without further review (ADR 0009).
+- **CD-2** CI MUST publish only from `main`, and only after every check and the image smoke test pass. It MUST move the `main` tag only for the newest commit on `main`, so that an older image never replaces a newer one. Only the publishing job may write packages. Images and their contents MUST contain no secrets.
+- **CD-3** CI MUST verify each image using `/healthz` and `compose.yml` before publishing it, and the container's healthcheck reports its health on the server. The image and `compose.yml` can reach the server a few minutes apart, so each MUST work with the previous version of the other. Rolling back means setting `IMAGE_TAG`. Keep migrations backward-compatible with the previous version; otherwise recovery requires the last nightly backup (NFR-3).
+- **CD-4** Failed deployments, failed backups and an unhealthy container MUST raise an alert. The existing server's monitoring does this.
 
 ## 6. Scheduled Jobs
 
@@ -69,13 +69,14 @@
 
 ## 7. Development Practices
 
-- **DEV-1** Trunk-based: short-lived branches, PRs to `main`, `main` always deployable.
-- **DEV-2** CI on every PR: format, lint, type-check, tests, dependency + secret scan, image build. Failing CI blocks merge. Agent-authored changes held to the same bar.
+- **DEV-1** Trunk-based: `main` always deployable. Agreed work items may be pushed directly to `main` (ADR 0004); other changes use short-lived branches and PRs.
+- **DEV-2** CI on every PR: format, lint, type-check, tests, dependency + secret scan, image build and image smoke test. Failing CI blocks publishing, and blocks Dependabot updates from merging. Agent-authored changes held to the same bar.
 - **DEV-3** Testing: unit tests for logic; integration tests against real SQLite (temp file or in-memory, same pragmas as prod); one E2E smoke test for login-gated happy path. Bug fixes include a regression test.
 - **DEV-4** Conventional Commits. Significant decisions recorded as short ADRs in `docs/adr/`.
 - **DEV-5** Formatting/lint automated (Prettier, ESLint).
 - **DEV-6** Repo MUST include `README.md` (run locally in ≤5 commands) and `AGENTS.md` (commands, conventions, boundaries for coding agents).
 - **DEV-7** Local dev: hot reload for api and web; seeded or empty SQLite file via one command; auth bypass is NOT allowed (use a test-only stand-in for Access, gated by environment variable, whose signed tokens go through the normal verification).
+- **DEV-8** Dependabot proposes updates weekly, once a version is 3 days old, and security fixes as soon as it finds them. When every check passes, CI merges npm and Docker pull requests in which every update is clearly a patch (except of 0.0.x) or a minor of version 1 or later. This includes security fixes and indirect dependencies. Major updates, minor updates of 0.x packages, GitHub Actions updates and anything unclear need a person. The job that merges MUST NOT check out the pull request or run for GitHub Actions updates, and MUST check that the commit is Dependabot's.
 
 ## 8. Non-Functional Requirements
 
@@ -94,7 +95,7 @@ Sized for 2 users; avoid over-engineering.
 
 ## 9. Open Decisions
 
-1. Existing server deployment integration and domain name (hostname must be on a Cloudflare-managed zone).
+1. Whether `main` should require reviewed PRs once the app is in production. This would stop direct pushes and automatic Dependabot merges.
 2. Future editable task definitions and occurrences use optimistic version checks; remaining entities have decisions as needed (NFR-4).
 3. Session lifetime: set in Cloudflare Access (AUTH-4).
 4. SQLite access library and migration tool: Kysely.

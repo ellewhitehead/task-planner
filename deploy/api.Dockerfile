@@ -1,8 +1,12 @@
-FROM node:26.15.1-bookworm-slim AS dependencies
+# The one place that sets the exact Node version. CI reads it from this line, and Dependabot updates it.
+FROM node:26.15.1-bookworm-slim AS base
 WORKDIR /app
+
+FROM base AS dependencies
 ENV CI=true
-RUN npm install --global pnpm@12.31.0
 COPY package.json pnpm-lock.yaml pnpm-workspace.yaml ./
+# Installs the pnpm version that package.json names.
+RUN npm install --global "$(node -p 'require("./package.json").packageManager')"
 COPY apps/api/package.json ./apps/api/
 COPY apps/web/package.json ./apps/web/
 COPY packages/shared/package.json ./packages/shared/
@@ -18,8 +22,7 @@ RUN pnpm exec tsc -p tsconfig.build.json && pnpm build
 FROM dependencies AS production-dependencies
 RUN pnpm install --prod --frozen-lockfile
 
-FROM node:26.15.1-bookworm-slim AS runtime
-WORKDIR /app
+FROM base AS runtime
 ENV NODE_ENV=production WEB_ROOT=/app/apps/web/dist DATABASE_PATH=/data/household.sqlite LISTEN_HOST=0.0.0.0
 RUN mkdir /data && chown node:node /data && chmod 700 /data
 COPY --from=production-dependencies /app/node_modules ./node_modules

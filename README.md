@@ -4,7 +4,7 @@ A shared household task application. See [product summary](docs/product-summary.
 
 ## Run the local demo
 
-Requires Node 26 (the exact version is in `.node-version`) and pnpm. Node 26 does not include Corepack, so install pnpm with `npm install --global pnpm@12.31.0`. From the project directory:
+Requires Node 26 and pnpm. Node 26 does not include Corepack, so install pnpm with `npm install --global pnpm@12`. It switches to the exact version named in `package.json` by itself. From the project directory:
 
 ```sh
 pnpm install --frozen-lockfile
@@ -28,59 +28,102 @@ pnpm build
 
 For the browser test, run `pnpm exec playwright install chromium` once, then `pnpm test:e2e`.
 
-## Continuous integration and public repository setup
+## Continuous integration and publishing
 
-The GitHub Actions workflow runs application checks, including a dependency audit and a redacted secret scan of Git history, on every pull request and push to `main`. The pull request image build checks the production Dockerfile on Linux amd64. Each successful push to `main` builds and publishes the API image to GHCR with the full commit SHA as its tag. The publishing job checks for an existing image before building so a rerun can reuse the published image. An unexpected registry error fails the job. Only publishing requires package write permission.
+The workflow in `.github/workflows/ci.yml` runs on every pull request and every push to `main`, and can be started by hand. These jobs run at the same time:
 
-The following repository settings must be configured in GitHub when setting up the authorised public remote:
+- **Secret scan** checks the whole Git history, with any finding redacted.
+- **Application checks** runs the dependency audit, format, lint, type check, tests and build.
+- **Browser smoke test** runs the Playwright test.
+- **Image** builds the production image and runs `scripts/smoke-test.sh`, which starts it with `compose.yml` and made-up settings.
 
-- Review the repository and Git history for private data before publication. Enable secret scanning, push protection and Dependabot alerts.
-- Set the default workflow token permissions to read-only. Keep forked pull request workflows restricted to read-only tokens, without secrets, and review changes to workflows carefully.
-- Require two-factor authentication for maintainers and limit repository and package write access to the trusted maintainers.
-- Before enabling external deployment automation or production use, protect `main` with pull requests and required passing checks named `Application checks` and `Pull request image`, restrict who can update the branch and disable force-pushes. Apply these rules to maintainers as well. Direct pushes during the agreed pre-deployment development phase are temporary.
-- Once the first image has been published, ensure the package is linked to this repository, grant the workflow repository access and make the package public. GHCR packages may initially be private. Verify anonymous pulls and the published image's digest. Limit permission to publish or delete versions.
+On `main`, when all of them pass, **Publish image** pushes the image that was tested to `ghcr.io/ellewhitehead/task-planner`. It always adds a tag made of `sha-` and the first seven characters of the commit. It moves the `main` tag only if the commit is still the newest on `main`, so an older image never replaces a newer one. Only this job can write packages.
 
-These settings must be established and verified by the repository administrator. See [GitHub's container registry guide](https://docs.github.com/en/packages/working-with-a-github-packages-registry/working-with-the-container-registry) and [protected branch guide](https://docs.github.com/en/repositories/configuring-branches-and-merges-in-your-repository/managing-protected-branches/about-protected-branches).
+> **Any push to `main` reaches the server about 5 minutes after CI passes, with no further review.** This includes the Dependabot updates below. The server also follows `compose.yml` on `main` directly, so a change to that file is deployed even if CI fails.
+
+If the newest commit fails CI, the `main` tag stays where it was until a fix is pushed, even if an earlier commit passes in the meantime. The server keeps running the old image. The same happens if the newest commit skips CI with `[skip ci]`.
+
+Running an old run's publish job again doesn't move the `main` tag back. To go back to an earlier version, set `IMAGE_TAG` on the server. The tested image is kept for a day, so after that, run the whole workflow again rather than only the publish job.
+
+### Dependency updates
+
+Dependabot looks for updates every week and waits until a version is 3 days old. It opens one pull request for most minor and patch npm updates, one for Node, and one for all open npm security fixes. Security fixes don't wait for the 3 days.
+
+When every check and the image test pass, the **Merge Dependabot update** job merges a pull request by itself if every update in it is one of these:
+
+- a patch, except of a 0.0.x version
+- a minor update of a package at version 1 or later
+
+This covers npm packages, including indirect ones, and Node in the Dockerfile. Everything else waits for a person:
+
+- **Major updates.** While a package's major update is waiting, Dependabot doesn't propose its newer minor and patch versions, apart from security fixes. Some versions are held back and not proposed at all: Node, `@types/node` and TypeScript (see [ADR 0009](docs/adr/0009-homelab-hosting.md#dependencies-held-back)).
+- **Minor updates of 0.x packages**, such as Kysely, because they can contain breaking changes.
+- **GitHub Actions updates**, because a new version could otherwise run with permission to change `main` before anyone had looked at it. Read what changed before merging one.
+- **Anything unclear**, such as a prerelease, or a security fix that removes a package.
+
+One update that has to wait holds back everything in the same pull request. For security fixes, CI also fails on `main` until every open vulnerability is fixed, because of the dependency audit. **Nothing new is published until then**, so deal with a waiting security pull request first.
+
+**Merge or close waiting pull requests within 90 days.** Otherwise Dependabot can pause itself, which would also stop security fixes. Automatic merges may not count as activity.
+
+Merging this way doesn't start CI on `main`, so the job starts it. If several updates merge at about the same time, CI on `main` tests the combination before anything is published. **If that run fails, the old image keeps running and GitHub may not notify anyone**, because no person started the run. Check the Actions tab if an update hasn't arrived. If the job merges but can't start CI, it fails: run it again, or run CI on `main` by hand.
+
+These versions are updated by hand:
+
+- pnpm, in `packageManager` in `package.json`. The image and CI both use that version.
+- The Gitleaks image, in `ci.yml`.
+- The Node major: the Dockerfile, `.node-version`, `engines` and `@types/node`.
+
+The exact Node version is set only in `deploy/api.Dockerfile`, and CI tests with the same one.
+
+### Repository settings
+
+The published image is public, so the server needs no login to pull it. An administrator of the repository must set the rest:
+
+- **Before the server follows this repository:** a ruleset on `main` that blocks force pushes and deletion, with nobody on its bypass list.
+- If more than one person or any bot can push, a second ruleset that restricts who can update `main`. Its bypass list must include the people who push and the GitHub Actions app, which merges the Dependabot updates. If GitHub doesn't offer that app, updates stop merging by themselves and wait for a person.
+- Secret scanning and push protection.
+- The dependency graph, Dependabot alerts and Dependabot security updates. Without all three, Dependabot doesn't open pull requests for security fixes. Leave "Grouped security updates" off, because `.github/dependabot.yml` sets the group.
+- Read-only default permissions for the workflow token, with forked pull requests kept to read-only tokens and no secrets.
+- Two-factor authentication for maintainers, and as few people as possible with write access. Anyone who can push to `main` can run code on the server.
+
+Think twice before requiring more on `main`:
+
+- **Required status checks** also block direct pushes of commits that haven't passed them yet. If you add them, use `Secret scan`, `Application checks`, `Browser smoke test` and `Image`.
+- **Required reviews** also stop Dependabot updates merging by themselves.
 
 ## Run the packaged local demo with Docker
 
-This uses the same API image as the production Compose configuration, with a localhost-only test sign-in. It requires Docker with the Compose v2.24.4 or later.
+This runs the production image with a sign-in that only works on localhost. It needs Docker with Compose v2, and no settings.
 
 ```sh
-docker compose up --build
+docker compose -f compose.yml -f compose.dev.yml up --build
 ```
 
-Open http://localhost:3000. The packaged frontend is served by the API. Use synthetic task data. A named Docker volume persists SQLite separately from the source-development demo database. Stop with Ctrl+C or use `docker compose down` to remove the containers while preserving their volumes.
+Open http://localhost:3000. Use synthetic task data. The demo's database is in its own Docker volume, `task-planner-dev_data`, and is kept when you stop with Ctrl+C. To remove the containers and the data:
 
-## Production prerequisites
+```sh
+docker compose -f compose.yml -f compose.dev.yml down --volumes
+```
 
-The existing deployment server manages deployment orchestration, database backups and its own Cloudflare Tunnel. Obtain the Linux amd64 image published by successful CI for the intended Git SHA, and use the Compose files from that same commit. The image address is `ghcr.io/<owner>/<repository>:<full-commit-sha>` with a lower-case owner and repository. Record the registry digest from CI and use `ghcr.io/<owner>/<repository>@sha256:<digest>` for `API_IMAGE` to pin the exact published image independently of its tag. Keep the corresponding commit SHA with the deployment configuration. Configure the production environment outside Git using `.env.example` as a reference. Never paste these values into source files or chat.
+Always name both files. `docker compose up` on its own uses the production `compose.yml`, which doesn't start without the settings below.
 
-The application must be behind a Cloudflare Access application, which decides who can use it:
+## Deployment
 
+The server checks this repository every 5 minutes, and deploys changes to `compose.yml` on `main` and new `main` images. Its own configuration covers the deployment, the tunnel and the backups. See [ADR 0009](docs/adr/0009-homelab-hosting.md).
+
+The application must be behind a Cloudflare Access application, which decides who can use it. The server sets these variables, and `.env.example` lists them:
+
+- `PUBLIC_URL` is the address people open, such as `https://tasks.example.com`.
 - `ACCESS_TEAM_DOMAIN` is the team's hostname without `https://`, such as `my-team.cloudflareaccess.com`.
 - `ACCESS_AUD` is the Application Audience (AUD) tag of the Access application.
-- `PUBLIC_URL` is the address people open, such as `https://tasks.example.com`.
+- `IMAGE_TAG` is optional. Set it to a tag such as `sha-1a2b3c4` to run that image instead of the newest.
 
-The API does not start without them. Sign-in lasts as long as the session set in Access. See [ADR 0009](docs/adr/0009-homelab-hosting.md).
+The API does not start without the first three. Never put their real values in this repository. Sign-in lasts as long as the session set in Access.
 
-The `cloudflare` external Docker network must already exist and contain the managed tunnel. Configure its application hostname to route to `http://household-maintenance-api:3000`. The production Compose configuration does not include a tunnel service or publish any container port to the host. Ensure Cloudflare HTTPS is configured as approved in the technical requirements.
+`compose.yml` publishes no ports. The server's proxy joins the application's own network and connects to the `api` service on port 3000.
 
-Use the explicit production files to exclude the automatic local override. Validate configuration and start the stack with the existing server's deployment mechanism:
-
-```sh
-docker compose --env-file /path/to/host.env -f compose.yml -f compose.prod.yml config --quiet
-docker compose --env-file /path/to/host.env -f compose.yml -f compose.prod.yml pull
-```
-
-Use the matching immutable image and Compose configuration to start or replace the container:
-
-```sh
-docker compose --env-file /path/to/host.env -f compose.yml -f compose.prod.yml up -d --no-build
-```
-
-The deployment mechanism must check application health and surface failures. Keep image and Compose revisions aligned for recovery.
+Database migrations only go forward. If the newer version changed the database, going back to an earlier image also means restoring a backup.
 
 ## Backups
 
-The application does not back itself up. The server must take a consistent copy of `/data/household.sqlite` from the `database` volume every night, using SQLite's online backup rather than copying the file. No snapshot is taken before a migration or a deployment, so recovery means restoring the last nightly copy. See [ADR 0009](docs/adr/0009-homelab-hosting.md) for the decision and what it gives up.
+The application does not back itself up. The server must take a consistent copy of `/data/household.sqlite` from the `data` volume (`task-planner_data` when the project is called `task-planner`) every night, using SQLite's online backup rather than copying the file. No snapshot is taken before a migration or a deployment, so recovery means restoring the last nightly copy. See [ADR 0009](docs/adr/0009-homelab-hosting.md) for the decision and what it gives up.
