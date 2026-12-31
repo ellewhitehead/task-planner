@@ -1,6 +1,6 @@
 # 0006. Recurring occurrences and history
 
-Status: implemented for evaluation in the next application demonstration.
+Status: implemented for evaluation in the next application demonstration. Superseded in part (pre-deployment and pre-migration snapshots) by [0009](0009-homelab-hosting.md).
 
 Each task row represents one occurrence. The migration retains existing one-off tasks and derives their recorded completion date from the existing UTC completion timestamp. Recurring occurrences share a random series identifier and link to their immediate predecessor. A partial unique index enforces one outstanding occurrence per series. Resolving an occurrence and inserting its successor is a single SQLite transaction.
 

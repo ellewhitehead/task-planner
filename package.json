@@ -16,7 +16,7 @@
   "scripts": {
     "dev": "sh scripts/dev.sh",
     "typecheck": "tsc --noEmit && tsc -p apps/web/tsconfig.json",
-    "test": "node --import ./apps/api/node_modules/tsx/dist/loader.mjs --test apps/api/src/app.test.ts apps/api/src/jobs.test.ts apps/web/src/task-groups.test.ts",
+    "test": "node --import ./apps/api/node_modules/tsx/dist/loader.mjs --test apps/api/src/app.test.ts apps/web/src/task-groups.test.ts",
     "build": "node apps/web/node_modules/vite/bin/vite.js build apps/web",
     "format": "prettier --write apps packages scripts docs .github README.md AGENTS.md package.json tsconfig.json playwright.config.ts eslint.config.mjs",
     "format:check": "prettier --check apps packages scripts docs .github README.md AGENTS.md package.json tsconfig.json playwright.config.ts eslint.config.mjs",

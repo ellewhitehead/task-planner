@@ -1,7 +1,4 @@
 import Database from "better-sqlite3";
-import { existsSync } from "node:fs";
-import { randomUUID } from "node:crypto";
-import { writeSnapshot, type BackupOptions } from "./backup.js";
 import { Kysely, SqliteDialect, sql, type Generated } from "kysely";
 import { Migrator } from "kysely/migration";
 
@@ -51,8 +48,7 @@ interface Schema {
   };
 }
 
-export async function openDatabase(filename: string, backup?: BackupOptions) {
-  const alreadyExists = filename !== ":memory:" && existsSync(filename);
+export async function openDatabase(filename: string) {
   const sqlite = new Database(filename);
   sqlite.pragma("journal_mode = WAL");
   sqlite.pragma("foreign_keys = ON");
@@ -273,22 +269,16 @@ export async function openDatabase(filename: string, backup?: BackupOptions) {
     },
   });
   try {
-    if (
-      alreadyExists &&
-      backup &&
-      (await migrator.getMigrations()).some(
-        (migration) => !migration.executedAt,
-      )
-    )
-      await writeSnapshot(
-        sqlite,
-        backup,
-        `migration-${Date.now()}-${randomUUID()}.enc`,
-      );
+    // Kysely doesn't run SQLite migrations in a transaction. Without one, a
+    // failure part-way would leave a half-migrated database, and no snapshot is
+    // taken first. SqliteDialect uses only this connection.
+    sqlite.exec("BEGIN IMMEDIATE");
     const result = await migrator.migrateToLatest();
     if (result.error) throw result.error;
-    return { db, sqlite };
+    sqlite.exec("COMMIT");
+    return { db };
   } catch (error) {
+    if (sqlite.inTransaction) sqlite.exec("ROLLBACK");
     await db.destroy();
     throw error;
   }

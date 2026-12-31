@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { mkdtemp, rm } from "node:fs/promises";
+import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { once } from "node:events";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -140,6 +140,79 @@ test("test issuer cannot be enabled in production", async () => {
       environment: "production",
     }),
   );
+});
+
+test("production prohibits an HTTP public URL", async () => {
+  await assert.rejects(
+    createApp({
+      database: ":memory:",
+      origin,
+      testOidc: false,
+      environment: "production",
+    }),
+    /HTTPS PUBLIC_URL/,
+  );
+});
+
+test("serves only the packaged frontend, and has no job or backup endpoint", async () => {
+  const folder = await mkdtemp(join(tmpdir(), "household-web-test-"));
+  const webRoot = join(folder, "web");
+  await mkdir(join(webRoot, "assets"), { recursive: true });
+  await writeFile(
+    join(webRoot, "index.html"),
+    "<!doctype html><h1>Packaged frontend</h1>",
+  );
+  await writeFile(
+    join(webRoot, "assets", "app.js"),
+    "console.log('synthetic');",
+  );
+  await writeFile(join(webRoot, "private.txt"), "synthetic private marker");
+  await writeFile(
+    join(webRoot, "assets", ".hidden"),
+    "synthetic hidden marker",
+  );
+  const app = await createApp({
+    database: ":memory:",
+    origin,
+    environment: "test",
+    testOidc: true,
+    webRoot,
+  });
+  try {
+    const frontend = await app.inject("/");
+    assert.equal(frontend.statusCode, 200);
+    assert.match(frontend.body, /Packaged frontend/);
+    assert.equal(frontend.headers["cache-control"], "no-store");
+    const asset = await app.inject("/assets/app.js");
+    assert.equal(asset.statusCode, 200);
+    assert.match(asset.headers["content-type"] ?? "", /javascript/);
+    assert.equal(asset.body, "console.log('synthetic');");
+    for (const url of [
+      "/private.txt",
+      "/assets/../private.txt",
+      "/assets/%2e%2e/private.txt",
+      "/assets/%2e%2e%2fprivate.txt",
+      "/assets/.hidden",
+      "/assets/%2ehidden",
+      "/assets/../api/tasks",
+    ]) {
+      const response = await app.inject(url);
+      assert.ok(
+        response.statusCode >= 400 && response.statusCode < 500,
+        `Unexpected response for ${url}`,
+      );
+      assert.doesNotMatch(response.body, /synthetic (private|hidden) marker/);
+    }
+    assert.equal((await app.inject("/api/tasks")).statusCode, 401);
+    assert.equal(
+      (await app.inject({ method: "POST", url: "/internal/jobs/backup" }))
+        .statusCode,
+      404,
+    );
+  } finally {
+    await app.close();
+    await rm(folder, { recursive: true, force: true });
+  }
 });
 
 test("task mutations require authentication and reject invalid input", async () => {
@@ -659,6 +732,44 @@ test("recurrence migration preserves existing one-off tasks and completion histo
         await db.destroy();
       }
     }
+  } finally {
+    await rm(folder, { recursive: true, force: true });
+  }
+});
+
+test("a failed migration leaves the database as it was", async () => {
+  const folder = await mkdtemp(join(tmpdir(), "household-migration-"));
+  const file = join(folder, "old.sqlite");
+  const inspect = () => {
+    const database = new Database(file, { readonly: true });
+    try {
+      return {
+        schema: database
+          .prepare("SELECT name, sql FROM sqlite_master ORDER BY name")
+          .all(),
+        migrations: database
+          .prepare("SELECT name FROM kysely_migration ORDER BY name")
+          .pluck()
+          .all(),
+      };
+    } finally {
+      database.close();
+    }
+  };
+  try {
+    const { db } = await openDatabase(file);
+    await db.destroy();
+    // Go back to before migration 003, with a table that makes 004 fail.
+    const older = new Database(file);
+    older.exec(`
+      DELETE FROM kysely_migration WHERE name >= '003';
+      ALTER TABLE tasks DROP COLUMN responsible_by;
+      ALTER TABLE tasks DROP COLUMN claimed_by;
+    `);
+    older.close();
+    const before = inspect();
+    await assert.rejects(openDatabase(file), /suggestions/);
+    assert.deepEqual(inspect(), before);
   } finally {
     await rm(folder, { recursive: true, force: true });
   }

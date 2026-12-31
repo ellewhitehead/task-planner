@@ -1,6 +1,6 @@
 # 0008. Optional task suggestions
 
-Status: implemented for evaluation in the next application demonstration.
+Status: implemented for evaluation in the next application demonstration. Superseded in part (pre-deployment and pre-migration snapshots) by [0009](0009-homelab-hosting.md).
 
 The shared suggestion library is separate from actual tasks. A forward-only migration seeds a small generic catalogue of cleaning, maintenance, replenishment and household administration suggestions once. The proposed repeat patterns are editable starting points. The migration creates no tasks, and seeds have no household user attribution.
 

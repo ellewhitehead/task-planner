@@ -52,19 +52,11 @@ docker compose up --build
 
 Open http://localhost:3000 in Chrome. The packaged frontend is served by the API. Use synthetic task data. A named Docker volume persists SQLite separately from the source-development demo database. Stop with Ctrl+C or use `docker compose down` to remove the containers while preserving their volumes.
 
-Call the backup manually through the one-shot trigger inside the API container:
-
-```sh
-docker compose exec -T api node apps/api/src/run-backup.js
-```
-
-The local override uses a fixed demonstration key and scheduler token. Production needs the host's confidential values instead.
-
 ## Production prerequisites
 
-The existing deployment server manages deployment orchestration, scheduling and its own Cloudflare Tunnel. Obtain the Linux amd64 image published by successful CI for the intended Git SHA, and use the Compose files from that same commit. The image address is `ghcr.io/<owner>/<repository>:<full-commit-sha>` with a lower-case owner and repository. Record the registry digest from CI and use `ghcr.io/<owner>/<repository>@sha256:<digest>` for `API_IMAGE` to pin the exact published image independently of its tag. Keep the corresponding commit SHA with the deployment configuration. Configure the production environment outside Git using `.env.example` as a reference. Follow the [Google OAuth setup guide](docs/google-oauth-setup.md) for separate development and production clients. Generate the scheduler token with `openssl rand -hex 32` and a separate backup encryption key with `openssl rand -base64 32`. Store the backup key securely outside the database host so it remains available for recovery. Never paste these values into source files or chat.
+The existing deployment server manages deployment orchestration, database backups and its own Cloudflare Tunnel. Obtain the Linux amd64 image published by successful CI for the intended Git SHA, and use the Compose files from that same commit. The image address is `ghcr.io/<owner>/<repository>:<full-commit-sha>` with a lower-case owner and repository. Record the registry digest from CI and use `ghcr.io/<owner>/<repository>@sha256:<digest>` for `API_IMAGE` to pin the exact published image independently of its tag. Keep the corresponding commit SHA with the deployment configuration. Configure the production environment outside Git using `.env.example` as a reference. Follow the [Google OAuth setup guide](docs/google-oauth-setup.md) for separate development and production clients. Never paste these values into source files or chat.
 
-The `cloudflare` external Docker network must already exist and contain the managed tunnel. Configure its application hostname to route to `http://household-maintenance-api:3000`. The production Compose configuration does not include a tunnel service or publish any container port to the host. Ensure Cloudflare HTTPS is configured as approved in the technical requirements. The authenticated backup listener binds to container loopback only; no job port is published.
+The `cloudflare` external Docker network must already exist and contain the managed tunnel. Configure its application hostname to route to `http://household-maintenance-api:3000`. The production Compose configuration does not include a tunnel service or publish any container port to the host. Ensure Cloudflare HTTPS is configured as approved in the technical requirements.
 
 Use the explicit production files to exclude the automatic local override. Validate configuration and start the stack with the existing server's deployment mechanism:
 
@@ -73,9 +65,7 @@ docker compose --env-file /path/to/host.env -f compose.yml -f compose.prod.yml c
 docker compose --env-file /path/to/host.env -f compose.yml -f compose.prod.yml pull
 ```
 
-Immediately before replacing an existing production version, the deployment mechanism must invoke the pre-deployment backup trigger in the currently running API container. Generate a random UUID v4 for each deployment attempt and reuse that ID only when retrying the same immediate backup operation. The fresh snapshot is independent of the nightly backup. See [pre-deployment backup instructions](docs/backup-recovery.md#pre-deployment-backup) for the command and retry behaviour.
-
-After the backup succeeds, use the new version's matching immutable image and Compose configuration to replace the container. Initial deployment with no previous database can proceed directly.
+Use the matching immutable image and Compose configuration to start or replace the container:
 
 ```sh
 docker compose --env-file /path/to/host.env -f compose.yml -f compose.prod.yml up -d --no-build
@@ -83,10 +73,6 @@ docker compose --env-file /path/to/host.env -f compose.yml -f compose.prod.yml u
 
 The deployment mechanism must check application health and surface failures. Keep image and Compose revisions aligned for recovery.
 
-Configure the existing server scheduler to invoke the following command nightly in the application Compose project with an explicit timezone:
+## Backups
 
-```sh
-docker compose --env-file /path/to/host.env -f compose.yml -f compose.prod.yml exec -T api node apps/api/src/run-backup.js
-```
-
-The trigger reads `SCHEDULER_TOKEN` from the container environment, sends it only to the loopback job listener and exits nonzero if the operation fails or times out. See [backup and recovery](docs/backup-recovery.md) for launch requirements.
+The application does not back itself up. The server must take a consistent copy of `/data/household.sqlite` from the `database` volume every night, using SQLite's online backup rather than copying the file. No snapshot is taken before a migration or a deployment, so recovery means restoring the last nightly copy. See [ADR 0009](docs/adr/0009-homelab-hosting.md) for the decision and what it gives up.

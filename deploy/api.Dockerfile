@@ -22,8 +22,8 @@ RUN pnpm install --prod --frozen-lockfile
 
 FROM node:26.15.1-bookworm-slim AS runtime
 WORKDIR /app
-ENV NODE_ENV=production WEB_ROOT=/app/apps/web/dist DATABASE_PATH=/data/household.sqlite BACKUP_DIRECTORY=/backups LISTEN_HOST=0.0.0.0
-RUN mkdir -p /data /backups && chown node:node /data /backups && chmod 700 /data /backups
+ENV NODE_ENV=production WEB_ROOT=/app/apps/web/dist DATABASE_PATH=/data/household.sqlite LISTEN_HOST=0.0.0.0
+RUN mkdir /data && chown node:node /data && chmod 700 /data
 COPY --from=production-dependencies /app/node_modules ./node_modules
 COPY --from=production-dependencies /app/apps/api/node_modules ./apps/api/node_modules
 COPY --from=production-dependencies /app/apps/api/package.json ./apps/api/package.json

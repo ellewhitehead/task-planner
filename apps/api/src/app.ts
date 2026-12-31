@@ -4,8 +4,6 @@ import helmet from "@fastify/helmet";
 import websocket from "@fastify/websocket";
 import fastifyStatic from "@fastify/static";
 import { join } from "node:path";
-import { runBackup, type BackupOptions } from "./backup.js";
-import { createJobApp } from "./jobs.js";
 import type { WebSocket } from "ws";
 import * as oidc from "openid-client";
 import { createHash, randomBytes, randomUUID } from "node:crypto";
@@ -44,7 +42,6 @@ export async function createApp(options: {
   googleClientSecret?: string;
   allowlist?: string[];
   webRoot?: string;
-  jobs?: { token: string; backup: BackupOptions };
 }) {
   const url = new URL(options.origin);
   const origin = url.origin;
@@ -82,21 +79,7 @@ export async function createApp(options: {
     },
   });
   await app.register(websocket, { options: { maxPayload: 1024 } });
-  const { db, sqlite } = await openDatabase(
-    options.database,
-    options.jobs?.backup,
-  );
-  const jobs =
-    options.jobs &&
-    createJobApp({
-      token: options.jobs.token,
-      backup: (request) => runBackup(sqlite, options.jobs!.backup, request),
-      logging: options.environment !== "test",
-    });
-  if (jobs) {
-    app.decorate("jobs", jobs);
-    app.addHook("preClose", async () => jobs.close());
-  }
+  const { db } = await openDatabase(options.database);
   app.addHook("onClose", async () => {
     await db.destroy();
   });
@@ -905,9 +888,6 @@ export async function createApp(options: {
 }
 
 declare module "fastify" {
-  interface FastifyInstance {
-    jobs?: FastifyInstance;
-  }
   interface FastifyRequest {
     user: { id: number; name: string };
   }

@@ -27,5 +27,5 @@ During the pre-deployment development phase, direct commits and pushes to `main`
 - Enforce sessions centrally, verify Google OIDC identity and allowlisted verified emails, pin the subject, and protect state-changing requests against CSRF. Local automated testing uses an explicitly environment-gated test OIDC stub. Never introduce an auth bypass.
 - Keep dependencies minimal, maintained, permissively licensed and pinned. Lock the dependency graph. Ask before installing tools, escalating permissions, accessing credentials or personal files, publishing repositories or deploying.
 - Use the delivery workflow above and Conventional Commits. Keep `main` deployable.
-- Expose the `backup` job through an authenticated loopback-only endpoint and one-shot trigger run by the existing server. See the technical spec for external scheduling, deployment and recovery requirements.
+- The server that hosts the application backs up its database. Do not add backup or scheduled-job code to the application without an ADR. See `docs/adr/0009-homelab-hosting.md`.
 - Explain choices, commands and verification in accessible UK English. Refine only the next increment with the product owner.

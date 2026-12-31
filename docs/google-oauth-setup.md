@@ -34,15 +34,13 @@ Open http://localhost:5173. The real Google development database defaults to `go
 
 ### Local Docker with Google sign-in
 
-Stop the ordinary local Compose demo with `docker compose down` (without `-v`). Create an ignored `.env.google.compose` file with the following placeholder entries filled in using an editor. Generate a separate random scheduler token and backup key with `openssl rand -hex 32` and `openssl rand -base64 32` respectively.
+Stop the ordinary local Compose demo with `docker compose down` (without `-v`). Create an ignored `.env.google.compose` file with the following placeholder entries filled in using an editor.
 
 ```dotenv
 TEST_OIDC=0
 GOOGLE_CLIENT_ID='placeholder'
 GOOGLE_CLIENT_SECRET='placeholder'
 ALLOWLIST='user@example.invalid'
-SCHEDULER_TOKEN='placeholder'
-BACKUP_KEY='placeholder'
 ```
 
 Start a separate local Compose project:
@@ -51,7 +49,7 @@ Start a separate local Compose project:
 docker compose --env-file .env.google.compose -p household-google-local up --build
 ```
 
-Open http://localhost:3000. This mode uses separate database and backup volumes and requires a real backup key and scheduler token distinct from the fixed synthetic-demo defaults. Stop it with the same project and environment options:
+Open http://localhost:3000. This mode uses a separate database volume. Stop it with the same project and environment options:
 
 ```sh
 docker compose --env-file .env.google.compose -p household-google-local down
