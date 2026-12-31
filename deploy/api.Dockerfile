@@ -1,9 +1,7 @@
 FROM node:26.15.1-bookworm-slim AS dependencies
 WORKDIR /app
 ENV CI=true
-RUN apt-get update && apt-get install -y --no-install-recommends python3 make g++ \
-    && rm -rf /var/lib/apt/lists/* \
-    && npm install --global pnpm@12.31.0
+RUN npm install --global pnpm@12.31.0
 COPY package.json pnpm-lock.yaml pnpm-workspace.yaml ./
 COPY apps/api/package.json ./apps/api/
 COPY apps/web/package.json ./apps/web/
