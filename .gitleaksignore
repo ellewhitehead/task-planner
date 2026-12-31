@@ -1,0 +1,2 @@
+# A made-up WebSocket handshake value in a test, not a secret.
+cdb6d31a97ebcc0acfee5587ece02c8e0f77e2e2:apps/api/src/access.test.ts:generic-api-key:455

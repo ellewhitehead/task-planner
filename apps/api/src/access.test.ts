@@ -1,4 +1,5 @@
 import { test } from "node:test";
+import { randomBytes } from "node:crypto";
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
 import { once } from "node:events";
@@ -452,7 +453,7 @@ test(
           "Connection: Upgrade",
           "Upgrade: websocket",
           "Sec-WebSocket-Version: 13",
-          "Sec-WebSocket-Key: c3ludGhldGljLWtleS0xMg==",
+          `Sec-WebSocket-Key: ${randomBytes(16).toString("base64")}`,
           `Origin: ${origin}`,
           `Cf-Access-Jwt-Assertion: ${await sign()}`,
           "\r\n",
