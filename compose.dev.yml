@@ -1,0 +1,16 @@
+# The local demo, on top of compose.yml. See README.md.
+# Its own project name keeps its container and database apart from any made with compose.yml alone.
+name: task-planner-dev
+
+services:
+  api:
+    image: task-planner:local
+    build:
+      context: .
+      dockerfile: deploy/api.Dockerfile
+    environment:
+      NODE_ENV: development
+      TEST_ACCESS: "1"
+      PUBLIC_URL: http://localhost:3000
+    ports:
+      - "127.0.0.1:3000:3000"
