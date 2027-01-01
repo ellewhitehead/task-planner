@@ -493,6 +493,32 @@ export async function createApp(options: {
       api.get("/users", async () =>
         db.selectFrom("users").select(["id", "name"]).orderBy("name").execute(),
       );
+      function taskValues(
+        name: string,
+        due: string | null,
+        recurrence: components["schemas"]["Recurrence"] | undefined,
+        responsible: number | null,
+        userId: number,
+        now: string,
+      ) {
+        return {
+          name,
+          responsible_by: responsible,
+          due_date: due,
+          created_by: userId,
+          updated_by: userId,
+          created_at: now,
+          updated_at: now,
+          completed_at: null,
+          completed_by: null,
+          series_id: recurrence ? randomUUID() : null,
+          scheduled_date: recurrence ? due : null,
+          anchor_day: recurrence && due ? Number(due.slice(-2)) : null,
+          repeat_mode: recurrence?.mode ?? null,
+          repeat_interval: recurrence?.interval ?? null,
+          repeat_unit: recurrence?.unit ?? null,
+        };
+      }
       api.post<{ Body: components["schemas"]["NewTask"] }>(
         "/tasks",
         {
@@ -533,23 +559,16 @@ export async function createApp(options: {
               return null;
             const task = await trx
               .insertInto("tasks")
-              .values({
-                name,
-                responsible_by: responsible,
-                due_date: due,
-                created_by: request.user.id,
-                updated_by: request.user.id,
-                created_at: now,
-                updated_at: now,
-                completed_at: null,
-                completed_by: null,
-                series_id: recurrence ? randomUUID() : null,
-                scheduled_date: recurrence ? due : null,
-                anchor_day: recurrence && due ? Number(due.slice(-2)) : null,
-                repeat_mode: recurrence?.mode ?? null,
-                repeat_interval: recurrence?.interval ?? null,
-                repeat_unit: recurrence?.unit ?? null,
-              })
+              .values(
+                taskValues(
+                  name,
+                  due,
+                  recurrence,
+                  responsible,
+                  request.user.id,
+                  now,
+                ),
+              )
               .returning("id")
               .executeTakeFirstOrThrow();
             return taskQuery(trx)
@@ -562,6 +581,110 @@ export async function createApp(options: {
               .send({ error: "Select an available household member" });
           notifyTasksChanged();
           return reply.code(201).send(created);
+        },
+      );
+      api.post<{ Body: components["schemas"]["AddSelectedSuggestions"] }>(
+        "/tasks/from-suggestions",
+        {
+          schema: { body: contract.components.schemas.AddSelectedSuggestions },
+        },
+        async (request, reply) => {
+          const { suggestions, first_due_date: due } = request.body;
+          if (!validDate(due))
+            return reply.code(400).send({ error: "Invalid first due date" });
+          const now = new Date().toISOString();
+          const result = await db.transaction().execute(async (trx) => {
+            const available = await suggestionQuery(trx)
+              .where(
+                "id",
+                "in",
+                suggestions.map(({ id }) => id),
+              )
+              .execute();
+            const byId = new Map(available.map((row) => [row.id, row]));
+            const rows = [];
+            for (const selected of suggestions) {
+              const row = byId.get(selected.id);
+              if (!row?.enabled || row.version !== selected.version)
+                return { error: 409 } as const;
+              rows.push(row);
+            }
+            const names = new Set(
+              (
+                await trx
+                  .selectFrom("tasks")
+                  .select("name")
+                  .where("completed_at", "is", null)
+                  .where("skipped_at", "is", null)
+                  .execute()
+              ).map(({ name }) => suggestionNameKey(name)),
+            );
+            const values: ReturnType<typeof taskValues>[] = [];
+            for (const row of rows) {
+              const key = suggestionNameKey(row.name);
+              if (names.has(key)) continue;
+              names.add(key);
+              const recurrence =
+                row.repeat_mode && row.repeat_unit && row.repeat_interval
+                  ? {
+                      mode: row.repeat_mode,
+                      unit: row.repeat_unit,
+                      interval: row.repeat_interval,
+                    }
+                  : undefined;
+              if (
+                !acceptableName(row.name) ||
+                (recurrence &&
+                  !nextDate(
+                    due,
+                    recurrence.interval,
+                    recurrence.unit,
+                    Number(due.slice(-2)),
+                  ))
+              )
+                return { error: 400 } as const;
+              values.push(
+                taskValues(
+                  row.name.trim(),
+                  recurrence ? due : null,
+                  recurrence,
+                  null,
+                  request.user.id,
+                  now,
+                ),
+              );
+            }
+            const created = values.length
+              ? await trx
+                  .insertInto("tasks")
+                  .values(values)
+                  .returning("id")
+                  .execute()
+              : [];
+            const tasks = created.length
+              ? await taskQuery(trx)
+                  .where(
+                    "tasks.id",
+                    "in",
+                    created.map(({ id }) => id),
+                  )
+                  .orderBy("tasks.id", "desc")
+                  .execute()
+              : [];
+            return {
+              created: tasks,
+              skipped: suggestions.length - tasks.length,
+            };
+          });
+          if (result.error !== undefined)
+            return reply.code(result.error).send({
+              error:
+                result.error === 409
+                  ? "Selected suggestions changed. Review the library and select again."
+                  : "Invalid suggestion or repeat date",
+            });
+          if (result.created.length) notifyTasksChanged();
+          return result satisfies components["schemas"]["AddSelectedSuggestionsResult"];
         },
       );
       for (const action of [

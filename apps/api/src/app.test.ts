@@ -1675,3 +1675,218 @@ test("bulk import accepts 500 distinct suggestions", async () => {
     await app.close();
   }
 });
+
+test("bulk add suggestions validates selection and creates only outstanding missing tasks", async () => {
+  const { app, cookies, post } = await startSignedIn();
+  const endpoint = "/api/tasks/from-suggestions";
+  const date = "2026-02-28";
+  try {
+    const one = (
+      await post("/api/suggestions", { name: "Inspect cupboard" })
+    ).json();
+    const repeating = (
+      await post("/api/suggestions", {
+        name: "Check shelf",
+        recurrence: { mode: "fixed", unit: "months", interval: 1 },
+      })
+    ).json();
+    const duplicate = (
+      await post("/api/suggestions", { name: "CHECK SHELF" })
+    ).json();
+    const select = (items: { id: number; version: number }[]) => ({
+      suggestions: items.map(({ id, version }) => ({ id, version })),
+      first_due_date: date,
+    });
+    const input = select([one, repeating, duplicate]);
+    assert.equal(
+      (
+        await app.inject({
+          method: "POST",
+          url: endpoint,
+          headers: { origin },
+          payload: input,
+        })
+      ).statusCode,
+      401,
+    );
+    assert.equal(
+      (
+        await app.inject({
+          method: "POST",
+          url: endpoint,
+          cookies,
+          headers: { origin: "https://other.example" },
+          payload: input,
+        })
+      ).statusCode,
+      403,
+    );
+    assert.equal(
+      (await post(endpoint, { ...input, first_due_date: "2026-02-30" }))
+        .statusCode,
+      400,
+    );
+    for (const invalid of [
+      select([one, { id: 99999, version: 0 }]),
+      select([one, { id: repeating.id, version: 1 }]),
+    ]) {
+      assert.equal((await post(endpoint, invalid)).statusCode, 409);
+    }
+    assert.deepEqual(
+      (await app.inject({ url: "/api/tasks", cookies })).json(),
+      [],
+    );
+    const second = await signIn(app, "second");
+    const socket = await app.injectWS("/api/events", {
+      headers: {
+        origin,
+        cookie: `CF_Authorization=${second.CF_Authorization}`,
+      },
+    });
+    try {
+      const notice = once(socket, "message");
+      const result = await post(endpoint, input);
+      assert.equal(result.statusCode, 200, result.body);
+      const { created, skipped } = result.json();
+      assert.equal(String((await notice)[0]), "tasks-changed");
+      assert.equal(skipped, 1);
+      assert.equal(created.length, 2);
+      const recurring = created.find(
+        (task: { name: string }) => task.name === "Check shelf",
+      );
+      const task = created.find(
+        (task: { name: string }) => task.name === "Inspect cupboard",
+      );
+      assert.equal(recurring.due_date, date);
+      assert.equal(recurring.repeat_interval, 1);
+      assert.equal(task.due_date, null);
+      assert.ok(
+        created.every(
+          (row: { responsible_by: number | null }) =>
+            row.responsible_by === null,
+        ),
+      );
+      const retry = await app.inject({
+        method: "POST",
+        url: endpoint,
+        cookies: second,
+        headers: { origin },
+        payload: input,
+      });
+      assert.deepEqual(retry.json(), { created: [], skipped: 3 });
+      assert.equal(
+        (
+          await post(`/api/tasks/${task.id}/complete`, {
+            version: task.version,
+            completion_date: date,
+          })
+        ).statusCode,
+        200,
+      );
+      const results = await Promise.all([
+        post(endpoint, select([one])),
+        app.inject({
+          method: "POST",
+          url: endpoint,
+          cookies: second,
+          headers: { origin },
+          payload: select([one]),
+        }),
+      ]);
+      assert.ok(results.every((response) => response.statusCode === 200));
+      assert.equal(
+        results.reduce((n, response) => n + response.json().created.length, 0),
+        1,
+      );
+      assert.equal(
+        results.reduce((n, response) => n + response.json().skipped, 0),
+        1,
+      );
+      await post(`/api/suggestions/${one.id}`, {
+        name: one.name,
+        enabled: false,
+        version: one.version,
+      });
+      assert.equal((await post(endpoint, select([one]))).statusCode, 409);
+    } finally {
+      socket.terminate();
+    }
+  } finally {
+    await app.close();
+  }
+});
+
+test("bulk add supports 500 tasks and persists their audit and schedule", async () => {
+  const folder = await mkdtemp(join(tmpdir(), "household-bulk-add-"));
+  const database = join(folder, "test.sqlite");
+  const { app, cookies, post } = await startSignedIn(database);
+  try {
+    const imported = await post("/api/suggestions/import", {
+      suggestions: Array.from({ length: 500 }, (_, index) => ({
+        name: `Bulk task ${index + 1}`,
+        recurrence: { mode: "fixed", interval: 1, unit: "months" },
+      })),
+    });
+    assert.equal(imported.statusCode, 200, imported.body);
+    const selected = imported
+      .json()
+      .created.map(({ id, version }: { id: number; version: number }) => ({
+        id,
+        version,
+      }));
+    const endpoint = "/api/tasks/from-suggestions";
+    const due = "2026-01-31";
+    assert.equal(
+      (
+        await post(endpoint, {
+          suggestions: [...selected, selected[0]],
+          first_due_date: due,
+        })
+      ).statusCode,
+      400,
+    );
+    const added = await post(endpoint, {
+      suggestions: selected,
+      first_due_date: due,
+    });
+    assert.equal(added.statusCode, 200, added.body);
+    assert.equal(added.json().created.length, 500);
+    assert.equal(added.json().skipped, 0);
+    const user = (await app.inject({ url: "/api/me", cookies })).json();
+    const db = new Database(database, { readonly: true });
+    try {
+      const audit = db
+        .prepare(
+          "SELECT created_by, updated_by, created_at, updated_at, due_date, scheduled_date, anchor_day, series_id FROM tasks",
+        )
+        .all() as {
+        created_by: number;
+        updated_by: number;
+        created_at: string;
+        updated_at: string;
+        due_date: string;
+        scheduled_date: string;
+        anchor_day: number;
+        series_id: string;
+      }[];
+      assert.equal(audit.length, 500);
+      assert.equal(new Set(audit.map((row) => row.series_id)).size, 500);
+      assert.ok(
+        audit.every(
+          (row) =>
+            row.created_by === user.id &&
+            row.updated_by === user.id &&
+            row.created_at === row.updated_at &&
+            row.due_date === due &&
+            row.scheduled_date === due &&
+            row.anchor_day === 31,
+        ),
+      );
+    } finally {
+      db.close();
+    }
+  } finally {
+    await app.close();
+    await rm(folder, { recursive: true, force: true });
+  }
+});

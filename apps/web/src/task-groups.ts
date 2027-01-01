@@ -1,3 +1,4 @@
+import { suggestionNameKey } from "../../../packages/shared/src/names";
 import type { components } from "../../../packages/shared/src/api";
 
 type Task = components["schemas"]["Task"];
@@ -31,4 +32,15 @@ export function groupOutstandingTasks(tasks: Task[], today: string) {
     { id: "upcoming", title: "Upcoming", tasks: upcoming.sort(byDueDate) },
     { id: "undated", title: "No due date", tasks: undated },
   ];
+}
+
+/** Suggestion names already represented by an outstanding task. */
+export function outstandingSuggestionNames(
+  tasks: Pick<Task, "name" | "completed_at" | "skipped_at">[],
+) {
+  return new Set(
+    tasks
+      .filter((task) => !task.completed_at && !task.skipped_at)
+      .map((task) => suggestionNameKey(task.name)),
+  );
 }

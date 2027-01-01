@@ -383,6 +383,41 @@ function App() {
       setBusy(false);
     }
   }
+  async function addSelectedSuggestions(
+    suggestions: components["schemas"]["AddSelectedSuggestions"]["suggestions"],
+  ) {
+    if (busy) return;
+    setBusy(true);
+    setError("");
+    try {
+      const result = await api<
+        components["schemas"]["AddSelectedSuggestionsResult"]
+      >("/tasks/from-suggestions", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ suggestions, first_due_date: localDate() }),
+      });
+      setTasks((current) => [
+        ...result.created.filter(
+          (created) => !current.some((task) => task.id === created.id),
+        ),
+        ...current,
+      ]);
+      return result;
+    } catch (err) {
+      if (!leaveIfSignedOut(err))
+        setError(
+          err instanceof ApiError && err.status === 409
+            ? "Selected suggestions have changed. Review the library and select again."
+            : err instanceof Error
+              ? err.message
+              : "Could not add selected suggestions.",
+        );
+      setRevision((current) => current + 1);
+    } finally {
+      setBusy(false);
+    }
+  }
   async function importSuggestions(suggestions: NewSuggestion[]) {
     if (busy) return;
     setBusy(true);
@@ -734,6 +769,8 @@ function App() {
                 </section>
                 <SuggestionLibrary
                   suggestions={suggestions}
+                  tasks={tasks}
+                  onAddSelected={addSelectedSuggestions}
                   busy={busy}
                   onUse={useSuggestion}
                   onSave={saveSuggestion}
