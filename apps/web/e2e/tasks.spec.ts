@@ -1109,3 +1109,144 @@ test("can be installed as an app", async ({ baseURL }) => {
     await context.close();
   }
 });
+
+test("select multiple suggestions and add them with default due dates", async ({
+  page,
+}) => {
+  await signIn(page, "Demo user 1");
+  const one = `Bulk one-off ${Date.now()}`;
+  const repeat = `Bulk recurring ${Date.now()}`;
+  for (const name of [one, repeat]) {
+    const response = await page.request.post("/api/suggestions", {
+      headers: { origin: new URL(page.url()).origin },
+      data: {
+        name,
+        ...(name === repeat
+          ? { recurrence: { mode: "fixed", unit: "weeks", interval: 1 } }
+          : {}),
+      },
+    });
+    expect(response.ok()).toBe(true);
+  }
+  await page.getByRole("button", { name: "Add task", exact: true }).click();
+  await page.getByText("Suggested tasks", { exact: true }).click();
+  await page.getByRole("checkbox", { name: one, exact: true }).check();
+  await page.getByRole("checkbox", { name: repeat, exact: true }).check();
+  await expect(page.getByText("2 selected", { exact: true })).toBeVisible();
+  await page.getByRole("button", { name: "Add selected" }).click();
+  await expect(page.getByText(/Added 2 tasks/)).toBeVisible();
+  await expect(
+    page.getByRole("checkbox", { name: one, exact: true }),
+  ).toBeDisabled();
+  await expect(
+    page.getByRole("checkbox", { name: repeat, exact: true }),
+  ).toBeDisabled();
+  await page.getByRole("button", { name: "Tasks", exact: true }).click();
+  await expect(
+    page
+      .locator(".task-group")
+      .filter({ hasText: "No due date" })
+      .getByText(one, { exact: true }),
+  ).toBeVisible();
+  await expect(
+    page
+      .locator(".task-group")
+      .filter({ hasText: "Due today" })
+      .getByText(repeat, { exact: true }),
+  ).toBeVisible();
+  await page
+    .getByRole("button", { name: `Complete ${one}`, exact: true })
+    .click();
+  await page.getByRole("button", { name: "Add task", exact: true }).click();
+  await page.getByText("Suggested tasks", { exact: true }).click();
+  await expect(
+    page.getByRole("checkbox", { name: one, exact: true }),
+  ).toBeEnabled();
+  await expect(
+    page.getByRole("checkbox", { name: repeat, exact: true }),
+  ).toBeDisabled();
+});
+
+test("select-all indicates partial selection and caps the batch, excluding hidden and already-added suggestions", async ({
+  page,
+}) => {
+  await signIn(page, "Demo user 1");
+  const existingName = `Already added select-all ${Date.now()}`;
+  const response = await page.request.post("/api/tasks", {
+    headers: { origin: new URL(page.url()).origin },
+    data: { name: existingName },
+  });
+  expect(response.ok()).toBe(true);
+  const suggestion = (id: number, name: string, enabled = true) => ({
+    id,
+    name,
+    enabled,
+    version: 0,
+    repeat_mode: null,
+    repeat_unit: null,
+    repeat_interval: null,
+  });
+  await page.route("**/api/suggestions", (route) =>
+    route.fulfill({
+      json: [
+        suggestion(1, existingName),
+        suggestion(2, "Hidden select-all", false),
+        ...Array.from({ length: 501 }, (_, index) =>
+          suggestion(index + 3, `Available select-all ${index + 1}`),
+        ),
+      ],
+    }),
+  );
+  await page.reload();
+  await page.getByRole("button", { name: "Add task", exact: true }).click();
+  await page.getByText("Suggested tasks", { exact: true }).click();
+  const all = page.getByRole("checkbox", {
+    name: "Select first 500 available",
+  });
+  const first = page.getByRole("checkbox", {
+    name: "Available select-all 1",
+    exact: true,
+  });
+  const last = page.getByRole("checkbox", {
+    name: "Available select-all 501",
+    exact: true,
+  });
+  await expect(
+    page.getByRole("checkbox", { name: existingName, exact: true }),
+  ).toBeDisabled();
+  await expect(
+    page.getByRole("checkbox", { name: "Hidden select-all" }),
+  ).toHaveCount(0);
+  await first.check();
+  await expect(all).toHaveJSProperty("indeterminate", true);
+  await all.click();
+  await expect(all).toBeChecked();
+  await expect(page.getByText("500 selected (maximum 500)")).toBeVisible();
+  await expect(last).not.toBeChecked();
+  await expect(last).toBeDisabled();
+  await all.uncheck();
+  await expect(page.getByText("0 selected", { exact: true })).toBeVisible();
+  await expect(last).toBeEnabled();
+  await page.unroute("**/api/suggestions");
+  await page.route("**/api/suggestions", (route) =>
+    route.fulfill({
+      json: [
+        suggestion(1, existingName),
+        suggestion(2, "Hidden select-all", false),
+        suggestion(3, "Available one"),
+        suggestion(4, "Available two"),
+      ],
+    }),
+  );
+  await page.reload();
+  await page.getByRole("button", { name: "Add task", exact: true }).click();
+  await page.getByText("Suggested tasks", { exact: true }).click();
+  await page.getByRole("checkbox", { name: "Select all available" }).check();
+  await expect(page.getByText("2 selected", { exact: true })).toBeVisible();
+  await expect(
+    page.getByRole("checkbox", { name: existingName, exact: true }),
+  ).not.toBeChecked();
+  await expect(
+    page.getByRole("checkbox", { name: "Hidden select-all" }),
+  ).toHaveCount(0);
+});

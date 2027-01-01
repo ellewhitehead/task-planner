@@ -1,5 +1,7 @@
-import { useEffect, useRef, useState, type FormEvent } from "react";
+import { useEffect, useMemo, useRef, useState, type FormEvent } from "react";
 import type { components } from "../../../packages/shared/src/api";
+import { suggestionNameKey } from "../../../packages/shared/src/names";
+import { outstandingSuggestionNames } from "./task-groups";
 import { SuggestionImport } from "./suggestion-import";
 
 type Suggestion = components["schemas"]["Suggestion"];
@@ -23,6 +25,12 @@ export function suggestionRecurrence(
 
 interface Props {
   suggestions: Suggestion[];
+  tasks: components["schemas"]["Task"][];
+  onAddSelected: (
+    suggestions: components["schemas"]["AddSelectedSuggestions"]["suggestions"],
+  ) => Promise<
+    components["schemas"]["AddSelectedSuggestionsResult"] | undefined
+  >;
   busy: boolean;
   onUse: (suggestion: Suggestion) => void;
   onImport: (
@@ -50,7 +58,64 @@ export function SuggestionLibrary({
   onUse,
   onSave,
   onImport,
+  tasks,
+  onAddSelected,
 }: Props) {
+  const [selection, setSelection] = useState<Map<number, number>>(
+    () => new Map(),
+  );
+  const [bulkMessage, setBulkMessage] = useState("");
+  const outstandingNames = useMemo(
+    () => outstandingSuggestionNames(tasks),
+    [tasks],
+  );
+  const available = useMemo(
+    () =>
+      suggestions.filter(
+        (suggestion) =>
+          suggestion.enabled &&
+          !outstandingNames.has(suggestionNameKey(suggestion.name)),
+      ),
+    [suggestions, outstandingNames],
+  );
+  const selected = available.filter(
+    ({ id, version }) => selection.get(id) === version,
+  );
+  const selectableBatch = available.slice(0, 500);
+  const allSelected =
+    selectableBatch.length > 0 &&
+    selectableBatch.every(({ id, version }) => selection.get(id) === version);
+  useEffect(() => {
+    setSelection((current) => {
+      const next = new Map(
+        available
+          .filter(({ id, version }) => current.get(id) === version)
+          .map(({ id, version }) => [id, version]),
+      );
+      return next.size === current.size ? current : next;
+    });
+  }, [available]);
+  function select(suggestion: Suggestion, checked: boolean) {
+    setBulkMessage("");
+    setSelection((current) => {
+      const next = new Map(current);
+      if (checked && next.size < 500)
+        next.set(suggestion.id, suggestion.version);
+      else if (!checked) next.delete(suggestion.id);
+      return next;
+    });
+  }
+  async function addSelected() {
+    if (busy || !selected.length) return;
+    const result = await onAddSelected(
+      selected.map(({ id, version }) => ({ id, version })),
+    );
+    if (!result) return;
+    setSelection(new Map());
+    setBulkMessage(
+      `Added ${result.created.length} ${result.created.length === 1 ? "task" : "tasks"}. Skipped ${result.skipped} ${result.skipped === 1 ? "duplicate" : "duplicates"}.`,
+    );
+  }
   const [editing, setEditing] = useState<{
     existing?: Suggestion;
     name: string;
@@ -147,7 +212,32 @@ export function SuggestionLibrary({
         {entries.map((suggestion) => (
           <li key={suggestion.id}>
             <div>
-              <strong>{suggestion.name}</strong>
+              {suggestion.enabled ? (
+                <label className="suggestion-select">
+                  <input
+                    type="checkbox"
+                    checked={selected.some(({ id }) => id === suggestion.id)}
+                    disabled={
+                      busy ||
+                      outstandingNames.has(
+                        suggestionNameKey(suggestion.name),
+                      ) ||
+                      (selected.length >= 500 &&
+                        !selected.some(({ id }) => id === suggestion.id))
+                    }
+                    onChange={(event) =>
+                      select(suggestion, event.target.checked)
+                    }
+                  />
+                  <strong>{suggestion.name}</strong>
+                </label>
+              ) : (
+                <strong>{suggestion.name}</strong>
+              )}
+              {suggestion.enabled &&
+                outstandingNames.has(suggestionNameKey(suggestion.name)) && (
+                  <small>Already added</small>
+                )}
               {suggestion.repeat_mode && (
                 <small>
                   Every {suggestion.repeat_interval} {suggestion.repeat_unit} ·{" "}
@@ -205,8 +295,9 @@ export function SuggestionLibrary({
     <details className="panel suggestion-library">
       <summary>Suggested tasks</summary>
       <p>
-        Use a suggestion to fill in the task form, then choose a due date if
-        needed and add it.
+        Select suggestions to add together. Repeating tasks start today; one-off
+        tasks have no due date. Use a suggestion to customise it in the task
+        form.
       </p>
       <button
         className="quiet"
@@ -303,6 +394,58 @@ export function SuggestionLibrary({
         busy={busy}
         onImport={onImport}
       />
+      {enabled.length > 0 && (
+        <div className="bulk-suggestions">
+          {available.length > 0 && (
+            <label className="suggestion-select">
+              <input
+                type="checkbox"
+                checked={allSelected}
+                ref={(input) => {
+                  if (input)
+                    input.indeterminate = !allSelected && selected.length > 0;
+                }}
+                disabled={busy}
+                onChange={(event) => {
+                  setBulkMessage("");
+                  setSelection(
+                    event.target.checked
+                      ? new Map(
+                          selectableBatch.map(({ id, version }) => [
+                            id,
+                            version,
+                          ]),
+                        )
+                      : new Map(),
+                  );
+                }}
+              />{" "}
+              {available.length > 500
+                ? "Select first 500 available"
+                : "Select all available"}
+            </label>
+          )}
+          {available.length > 500 && (
+            <p>
+              Add up to 500 suggestions at a time. Select the remaining
+              suggestions in another batch.
+            </p>
+          )}
+          <p role="status">
+            {selected.length} selected
+            {selected.length >= 500 ? " (maximum 500)" : ""}
+            {bulkMessage && ` · ${bulkMessage}`}
+          </p>
+          <button
+            className="primary"
+            type="button"
+            aria-disabled={busy || !selected.length}
+            onClick={() => void addSelected()}
+          >
+            Add selected
+          </button>
+        </div>
+      )}
       {enabled.length ? list(enabled) : <p>No enabled suggestions.</p>}
       {!!hidden.length && (
         <details className="hidden-suggestions">

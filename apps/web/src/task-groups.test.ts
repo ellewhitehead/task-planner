@@ -1,6 +1,10 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { groupOutstandingTasks, localDate } from "./task-groups";
+import {
+  groupOutstandingTasks,
+  localDate,
+  outstandingSuggestionNames,
+} from "./task-groups";
 
 function task(
   id: number,
@@ -58,4 +62,18 @@ test("due-date labels follow the local calendar date at midnight", () => {
   const tasks = [task(1, "2026-12-31")];
   assert.equal(groupOutstandingTasks(tasks, "2026-12-31")[1].tasks.length, 1);
   assert.equal(groupOutstandingTasks(tasks, "2027-01-01")[0].tasks.length, 1);
+});
+
+test("only outstanding tasks count as already added", () => {
+  assert.deepEqual(
+    [
+      ...outstandingSuggestionNames([
+        { name: "  FRESH  ", completed_at: null, skipped_at: null },
+        { name: "Done", completed_at: "2025-01-01", skipped_at: null },
+        { name: "Skipped", completed_at: null, skipped_at: "2025-01-01" },
+        { name: "fresh", completed_at: null, skipped_at: null },
+      ]),
+    ],
+    ["fresh"],
+  );
 });
