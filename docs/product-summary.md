@@ -11,7 +11,7 @@ Both users have equal access to a shared dataset. The application supports one-o
 - Completing a task records the actual person and date, defaulting to the signed-in user and today. Corrections and backdating are supported.
 - Recurring tasks have one outstanding occurrence. Fixed schedules retain their calendar pattern, and completion-based schedules follow actual completion. Skipping advances the schedule without recording completion. Rescheduling affects the current occurrence only. Monthly schedules preserve the original day pattern and use the final valid day of shorter months.
 - Outstanding and planned work remains visible until resolved. History supports safe correction and undo.
-- A responsive browser interface supports planning and quick completion on desktop and mobile.
+- A responsive browser interface supports planning and quick completion on desktop and mobile. It can be installed as an app on both, but needs a connection to work.
 
 ## Delivery direction
 

@@ -145,6 +145,7 @@ test("serves only the packaged frontend, and has no job or backup endpoint", asy
     join(webRoot, "assets", "app.js"),
     "console.log('synthetic');",
   );
+  await writeFile(join(webRoot, "assets", "manifest.webmanifest"), "{}");
   await writeFile(join(webRoot, "private.txt"), "synthetic private marker");
   await writeFile(
     join(webRoot, "assets", ".hidden"),
@@ -171,6 +172,12 @@ test("serves only the packaged frontend, and has no job or backup endpoint", asy
     assert.equal(asset.statusCode, 200);
     assert.match(asset.headers["content-type"] ?? "", /javascript/);
     assert.equal(asset.body, "console.log('synthetic');");
+    const manifest = await app.inject("/assets/manifest.webmanifest");
+    assert.equal(manifest.statusCode, 200);
+    assert.match(
+      manifest.headers["content-type"] ?? "",
+      /^application\/manifest\+json/,
+    );
     for (const url of [
       "/private.txt",
       "/assets/../private.txt",

@@ -17,6 +17,21 @@ To verify shared access, open a regular browser window and a private one at the 
 
 The demo sign-in stands in for Cloudflare Access. It signs real tokens with a temporary key, and the API checks them as it does in deployment. It only starts on localhost, in development or test. Use synthetic task information.
 
+## Install it as an app
+
+Open the deployed address, sign in, then:
+
+- **Chrome or Edge on a computer:** select the install icon in the address bar.
+- **Chrome on Android:** open the menu and choose the option to install the app or add it to the home screen.
+- **Safari on an iPhone or iPad:** select Share, then Add to Home Screen.
+- **Safari on a Mac:** choose File, then Add to Dock.
+
+An iPhone or iPad may ask you to sign in again in the installed app, because it can keep the app's sign-in separate from Safari's.
+
+To try it locally, run `pnpm dev` and install from http://localhost:5173 in Chrome or Edge.
+
+The installed app needs a connection. There is deliberately no service worker, because the app is of no use without live tasks, and a saved copy of the page could get in the way of the Cloudflare Access sign-in. Browsers don't need one to install the app.
+
 ## Checks
 
 ```sh

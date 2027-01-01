@@ -3,6 +3,17 @@
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <meta name="theme-color" content="#ffffff" />
+    <meta name="apple-mobile-web-app-title" content="Household" />
+    <!-- Browsers fetch a manifest without cookies unless told otherwise, and
+      Cloudflare Access would answer that with a redirect to its sign-in page. -->
+    <link
+      rel="manifest"
+      href="/assets/manifest.webmanifest"
+      crossorigin="use-credentials"
+    />
+    <link rel="icon" href="/assets/icon.svg" type="image/svg+xml" />
+    <link rel="apple-touch-icon" href="/assets/apple-touch-icon.png" />
     <title>Household maintenance</title>
   </head>
   <body>
