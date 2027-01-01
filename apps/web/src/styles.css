@@ -293,6 +293,14 @@ a:focus-visible {
 .suggestion-editor {
   margin: 12px 0 20px;
 }
+.suggestion-import {
+  margin-top: 12px;
+}
+.suggestion-import code,
+.suggestion-import p,
+.suggestion-import ul {
+  overflow-wrap: anywhere;
+}
 .suggestion-list {
   margin-top: 12px;
 }

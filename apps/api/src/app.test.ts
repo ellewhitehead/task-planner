@@ -661,7 +661,7 @@ test("recurrence migration preserves existing one-off tasks and completion histo
           .execute();
         assert.equal(
           (await db.selectFrom("suggestions").selectAll().execute()).length,
-          6,
+          7,
         );
         assert.ok(
           rows.every(
@@ -1466,3 +1466,205 @@ test(
     }
   },
 );
+
+test(
+  "bulk suggestion import checks authentication, validates atomically and skips duplicates",
+  { timeout: 10_000 },
+  async () => {
+    const folder = await mkdtemp(join(tmpdir(), "household-import-"));
+    const database = join(folder, "test.sqlite");
+    const { app, cookies, post } = await startSignedIn(database);
+    try {
+      const path = "/api/suggestions/import";
+      const input = { suggestions: [{ name: "Inspect shelves" }] };
+      assert.equal(
+        (
+          await app.inject({
+            method: "POST",
+            url: path,
+            headers: { origin },
+            payload: input,
+          })
+        ).statusCode,
+        401,
+      );
+      assert.equal(
+        (
+          await app.inject({
+            method: "POST",
+            url: path,
+            cookies,
+            headers: { origin: "https://other.example" },
+            payload: input,
+          })
+        ).statusCode,
+        403,
+      );
+      const list = async (session = cookies) =>
+        (
+          await app.inject({ url: "/api/suggestions", cookies: session })
+        ).json();
+      const initial = await list();
+      assert.ok(
+        initial.some(
+          (row: { name: string; repeat_mode: string | null }) =>
+            row.name === "Check and sort medicine cupboard" &&
+            row.repeat_mode === null,
+        ),
+      );
+      for (const invalid of [
+        { name: "   " },
+        { name: "Invisible\u202e" },
+        {
+          name: "Bad recurrence",
+          recurrence: { mode: "fixed", unit: "weeks", interval: 0 },
+        },
+        { name: "Bad property", enabled: false },
+      ]) {
+        const response = await post(path, {
+          suggestions: [{ name: "First valid" }, invalid],
+        });
+        assert.equal(response.statusCode, 400, response.body);
+        assert.deepEqual(await list(), initial);
+      }
+      for (const suggestions of [
+        [],
+        Array.from({ length: 501 }, () => ({ name: "Too many" })),
+      ]) {
+        assert.equal((await post(path, { suggestions })).statusCode, 400);
+      }
+      const hidden = await post("/api/suggestions", { name: "Hidden entry" });
+      assert.equal(hidden.statusCode, 201);
+      assert.equal(
+        (
+          await post(`/api/suggestions/${hidden.json().id}`, {
+            name: "Hidden entry",
+            version: 0,
+            enabled: false,
+          })
+        ).statusCode,
+        200,
+      );
+      const secondCookies = await signIn(app, "second");
+      const socket = await app.injectWS("/api/events", {
+        headers: {
+          origin,
+          cookie: `CF_Authorization=${secondCookies.CF_Authorization}`,
+        },
+      });
+      try {
+        const notice = once(socket, "message");
+        const suggestions = [
+          { name: "  CHECK AND SORT MEDICINE CUPBOARD " },
+          { name: " hidden entry " },
+          {
+            name: "Inspect shelves",
+            recurrence: {
+              mode: "after_completion",
+              unit: "months",
+              interval: 2,
+            },
+          },
+          { name: " Inspect SHELVES " },
+          { name: "Dust cabinet" },
+        ];
+        const imported = await post(path, { suggestions });
+        assert.equal(imported.statusCode, 200, imported.body);
+        const { created, skipped } = imported.json();
+        assert.equal(skipped, 3);
+        assert.deepEqual(
+          created.map(
+            (row: { name: string; repeat_interval: number | null }) => [
+              row.name,
+              row.repeat_interval,
+            ],
+          ),
+          [
+            ["Inspect shelves", 2],
+            ["Dust cabinet", null],
+          ],
+        );
+        assert.equal(String((await notice)[0]), "tasks-changed");
+        assert.deepEqual(await list(secondCookies), await list());
+        const retry = await post(path, { suggestions });
+        assert.deepEqual(retry.json(), { created: [], skipped: 5 });
+        const concurrent = await Promise.all([
+          post(path, { suggestions: [{ name: "Clean basket" }] }),
+          post(path, { suggestions: [{ name: " CLEAN BASKET " }] }),
+        ]);
+        assert.ok(concurrent.every((response) => response.statusCode === 200));
+        assert.equal(
+          concurrent.reduce(
+            (total, response) => total + response.json().created.length,
+            0,
+          ),
+          1,
+        );
+        assert.equal(
+          concurrent.reduce(
+            (total, response) => total + response.json().skipped,
+            0,
+          ),
+          1,
+        );
+        assert.deepEqual(
+          (await app.inject({ url: "/api/tasks", cookies })).json(),
+          [],
+        );
+        const db = new Database(database, { readonly: true });
+        try {
+          const audit = db
+            .prepare(
+              "SELECT name, created_by, updated_by, created_at, updated_at FROM suggestions WHERE name IN ('Inspect shelves', 'Dust cabinet') ORDER BY name",
+            )
+            .all() as {
+            created_by: number;
+            updated_by: number;
+            created_at: string;
+            updated_at: string;
+          }[];
+          const user = (await app.inject({ url: "/api/me", cookies })).json();
+          assert.equal(audit.length, 2);
+          assert.ok(
+            audit.every(
+              (row) =>
+                row.created_by === user.id &&
+                row.updated_by === user.id &&
+                row.created_at === row.updated_at,
+            ),
+          );
+        } finally {
+          db.close();
+        }
+      } finally {
+        const closed = once(socket, "close");
+        socket.terminate();
+        await closed;
+      }
+    } finally {
+      await app.close();
+      await rm(folder, { recursive: true, force: true });
+    }
+  },
+);
+
+test("bulk import accepts 500 distinct suggestions", async () => {
+  const { app, post } = await startSignedIn();
+  try {
+    const suggestions = Array.from({ length: 500 }, (_, index) => ({
+      name: `Synthetic maintenance ${index + 1}`,
+      recurrence: { mode: "fixed", interval: 365, unit: "days" },
+    }));
+    const response = await post("/api/suggestions/import", { suggestions });
+    assert.equal(response.statusCode, 200, response.body);
+    const result = response.json();
+    assert.equal(result.skipped, 0);
+    assert.equal(result.created.length, 500);
+    assert.deepEqual(
+      result.created.map((row: { name: string }) => row.name),
+      suggestions.map((row) => row.name),
+    );
+  } finally {
+    await app.close();
+  }
+});

@@ -15,8 +15,10 @@ RUN pnpm install --frozen-lockfile
 FROM dependencies AS build
 COPY tsconfig.json tsconfig.build.json ./
 COPY apps/api/src ./apps/api/src
-COPY apps/web ./apps/web
-COPY packages/shared ./packages/shared
+COPY apps/web/index.html apps/web/tsconfig.json apps/web/vite.config.ts ./apps/web/
+COPY apps/web/src ./apps/web/src
+COPY packages/shared/openapi.json ./packages/shared/openapi.json
+COPY packages/shared/src ./packages/shared/src
 RUN pnpm exec tsc -p tsconfig.build.json && pnpm build
 
 FROM dependencies AS production-dependencies
@@ -29,7 +31,8 @@ COPY --from=production-dependencies /app/node_modules ./node_modules
 COPY --from=production-dependencies /app/apps/api/node_modules ./apps/api/node_modules
 COPY --from=production-dependencies /app/apps/api/package.json ./apps/api/package.json
 COPY --from=build /app/compiled/apps/api/src ./apps/api/src
-COPY --from=build /app/compiled/packages/shared/openapi.json ./packages/shared/openapi.json
+COPY --from=build /app/compiled/packages/shared ./packages/shared
+COPY --from=build /app/packages/shared/package.json ./packages/shared/package.json
 COPY --from=build /app/apps/web/dist ./apps/web/dist
 USER node
 EXPOSE 3000

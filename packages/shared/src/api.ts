@@ -900,6 +900,57 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/suggestions/import": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path?: never;
+                cookie?: never;
+            };
+            requestBody: {
+                content: {
+                    "application/json": components["schemas"]["ImportSuggestions"];
+                };
+            };
+            responses: {
+                /** @description Imported suggestions and number of duplicates skipped */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["ImportSuggestionsResult"];
+                    };
+                };
+                /** @description Invalid suggestion */
+                400: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Error"];
+                    };
+                };
+                401: components["responses"]["SignInRequired"];
+                403: components["responses"]["Forbidden"];
+                503: components["responses"]["KeysUnavailable"];
+            };
+        };
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/suggestions/{id}": {
         parameters: {
             query?: never;
@@ -1042,6 +1093,13 @@ export interface components {
         NewSuggestion: {
             name: string;
             recurrence?: components["schemas"]["Recurrence"];
+        };
+        ImportSuggestions: {
+            suggestions: components["schemas"]["NewSuggestion"][];
+        };
+        ImportSuggestionsResult: {
+            created: components["schemas"]["Suggestion"][];
+            skipped: number;
         };
         UpdateSuggestion: {
             name: string;
