@@ -80,7 +80,6 @@ The exact Node version is set only in `deploy/api.Dockerfile`, and CI tests with
 The published image is public, so the server needs no login to pull it. An administrator of the repository must set the rest:
 
 - **Before the server follows this repository:** a ruleset on `main` that blocks force pushes and deletion, with nobody on its bypass list.
-- If more than one person or any bot can push, a second ruleset that restricts who can update `main`. Its bypass list must include the people who push and the GitHub Actions app, which merges the Dependabot updates. If GitHub doesn't offer that app, updates stop merging by themselves and wait for a person.
 - Secret scanning and push protection.
 - The dependency graph, Dependabot alerts and Dependabot security updates. Without all three, Dependabot doesn't open pull requests for security fixes. Leave "Grouped security updates" off, because `.github/dependabot.yml` sets the group.
 - Read-only default permissions for the workflow token, with forked pull requests kept to read-only tokens and no secrets.
@@ -90,6 +89,7 @@ Think twice before requiring more on `main`:
 
 - **Required status checks** also block direct pushes of commits that haven't passed them yet. If you add them, use `Secret scan`, `Application checks`, `Browser smoke test` and `Image`.
 - **Required reviews** also stop Dependabot updates merging by themselves.
+- **Restricting who can update `main`** (the "Restrict updates" rule) would do the same, so don't add it. Those merges use the workflow's own token, and GitHub probably doesn't let a repository owned by a personal account exempt it. We haven't tested this. Limit who has write access instead.
 
 ## Run the packaged local demo with Docker
 
