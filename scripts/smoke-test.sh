@@ -46,7 +46,12 @@ compose up --detach --pull never --wait --wait-timeout 120
 
 echo "Answers as expected"
 compose exec -T api node - <<'JS'
-const expected = { "/healthz": 200, "/": 200, "/api/me": 401 };
+const expected = {
+  "/healthz": 200,
+  "/": 200,
+  "/assets/manifest.webmanifest": 200,
+  "/api/me": 401,
+};
 for (const [path, status] of Object.entries(expected)) {
   const response = await fetch(`http://127.0.0.1:3000${path}`);
   console.log(`${path}: ${response.status}`);

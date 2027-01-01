@@ -1,4 +1,4 @@
-import { test, expect, type Page } from "@playwright/test";
+import { chromium, test, expect, type Page } from "@playwright/test";
 
 /** Signs in through the local stand-in for Cloudflare Access, which shows its page first. */
 async function signIn(page: Page, account: string) {
@@ -1048,4 +1048,64 @@ test("preview and import CSV suggestions without creating tasks", async ({
   ).toHaveValue("after_completion");
   await page.getByRole("button", { name: "Tasks", exact: true }).click();
   await expect(page.getByText(name, { exact: true })).toHaveCount(0);
+});
+
+test("can be installed as an app", async ({ baseURL }) => {
+  // The usual headless build never reports installability errors, and Chromium
+  // doesn't install from a private window, so use the full one with a profile.
+  const context = await chromium.launchPersistentContext("", {
+    channel: "chromium",
+    baseURL,
+  });
+  try {
+    const page = await context.newPage();
+    await signIn(page, "Demo user 1");
+    // Without this, Cloudflare Access would redirect the manifest request.
+    await expect(page.locator('link[rel="manifest"]')).toHaveAttribute(
+      "crossorigin",
+      "use-credentials",
+    );
+    const browser = await context.newCDPSession(page);
+    const manifest = await browser.send("Page.getAppManifest");
+    expect(manifest.url).toContain("/assets/manifest.webmanifest");
+    expect(manifest.errors).toEqual([]);
+    const { installabilityErrors } = await browser.send(
+      "Page.getInstallabilityErrors",
+    );
+    expect(installabilityErrors).toEqual([]);
+
+    const content = JSON.parse(manifest.data!) as {
+      icons: { src: string; sizes: string; purpose: string }[];
+    };
+    expect(content).toMatchObject({
+      name: "Household maintenance",
+      short_name: "Household",
+      display: "standalone",
+      start_url: "/",
+      scope: "/",
+    });
+    const { icons } = content;
+    expect(icons.map(({ purpose }) => purpose)).toEqual([
+      "any",
+      "any",
+      "maskable",
+    ]);
+    const touchIcon = await page
+      .locator('link[rel="apple-touch-icon"]')
+      .getAttribute("href");
+    for (const { src, sizes } of [
+      ...icons,
+      { src: touchIcon!, sizes: "180x180" },
+    ]) {
+      const actual = await page.evaluate(async (url) => {
+        const image = new Image();
+        image.src = url;
+        await image.decode();
+        return `${image.naturalWidth}x${image.naturalHeight}`;
+      }, src);
+      expect(actual, src).toBe(sizes);
+    }
+  } finally {
+    await context.close();
+  }
 });

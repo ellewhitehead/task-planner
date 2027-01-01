@@ -16,6 +16,7 @@ FROM dependencies AS build
 COPY tsconfig.json tsconfig.build.json ./
 COPY apps/api/src ./apps/api/src
 COPY apps/web/index.html apps/web/tsconfig.json apps/web/vite.config.ts ./apps/web/
+COPY apps/web/public ./apps/web/public
 COPY apps/web/src ./apps/web/src
 COPY packages/shared/openapi.json ./packages/shared/openapi.json
 COPY packages/shared/src ./packages/shared/src
