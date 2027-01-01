@@ -91,6 +91,7 @@ test("moving to Access keeps people, their IDs and everything they did", async (
           [
             { created_by: 2, updated_by: 2 },
             { created_by: null, updated_by: 3 },
+            { created_by: null, updated_by: null },
           ],
         );
         const { rows } = await sql<{
@@ -165,5 +166,42 @@ test("a locked database stops startup without leaving a connection open", async 
     holder.close();
     // SQLite removes this file when the last connection closes.
     assert.equal(existsSync(`${file}-wal`), false);
+  });
+});
+
+test("medicine cupboard seed preserves existing custom or hidden suggestions", async () => {
+  await withFile(async (file) => {
+    edit(file, (database) => {
+      database.exec(before005);
+      database.exec(
+        `INSERT INTO suggestions (name, enabled, version, repeat_mode, repeat_unit, repeat_interval, created_by, updated_by, created_at, updated_at) VALUES ('  CHECK AND SORT MEDICINE CUPBOARD ', 0, 2, 'fixed', 'months', 6, 3, 3, '1', '2')`,
+      );
+    });
+    for (let attempt = 0; attempt < 2; attempt++) {
+      const { db } = await openDatabase(file);
+      try {
+        const suggestions = await db
+          .selectFrom("suggestions")
+          .selectAll()
+          .orderBy("id")
+          .execute();
+        assert.equal(suggestions.length, 3);
+        assert.deepEqual(suggestions[2], {
+          id: 3,
+          name: "  CHECK AND SORT MEDICINE CUPBOARD ",
+          enabled: 0,
+          version: 2,
+          repeat_mode: "fixed",
+          repeat_unit: "months",
+          repeat_interval: 6,
+          created_by: 3,
+          updated_by: 3,
+          created_at: "1",
+          updated_at: "2",
+        });
+      } finally {
+        await db.destroy();
+      }
+    }
   });
 });

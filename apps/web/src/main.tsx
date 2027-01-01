@@ -383,6 +383,34 @@ function App() {
       setBusy(false);
     }
   }
+  async function importSuggestions(suggestions: NewSuggestion[]) {
+    if (busy) return;
+    setBusy(true);
+    setError("");
+    try {
+      const result = await api<
+        components["schemas"]["ImportSuggestionsResult"]
+      >("/suggestions/import", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ suggestions }),
+      });
+      setSuggestions((current) => [
+        ...current,
+        ...result.created.filter(
+          (created) => !current.some((existing) => existing.id === created.id),
+        ),
+      ]);
+      return result;
+    } catch (err) {
+      if (!leaveIfSignedOut(err))
+        setError(
+          err instanceof Error ? err.message : "Could not import suggestions.",
+        );
+    } finally {
+      setBusy(false);
+    }
+  }
   async function changeTask(
     task: Task,
     action:
@@ -709,6 +737,7 @@ function App() {
                   busy={busy}
                   onUse={useSuggestion}
                   onSave={saveSuggestion}
+                  onImport={importSuggestions}
                 />
               </>
             ) : (

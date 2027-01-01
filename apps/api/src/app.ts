@@ -17,6 +17,7 @@ import {
   type AccessOptions,
 } from "./access.js";
 import { acceptableName, nameFromEmail } from "./names.js";
+import { suggestionNameKey } from "../../../packages/shared/src/names.js";
 import { registerTestAccess } from "./test-access.js";
 import type { components } from "../../../packages/shared/src/api.js";
 import contract from "../../../packages/shared/openapi.json" with { type: "json" };
@@ -276,19 +277,33 @@ export async function createApp(options: {
           suggestionResponse,
         ),
       );
+      const newSuggestionSchema = {
+        ...contract.components.schemas.NewSuggestion,
+        properties: {
+          ...contract.components.schemas.NewSuggestion.properties,
+          recurrence: contract.components.schemas.Recurrence,
+        },
+      };
+      function suggestionValues(
+        name: string,
+        recurrence: components["schemas"]["Recurrence"] | undefined,
+        userId: number,
+        now: string,
+      ) {
+        return {
+          name,
+          repeat_mode: recurrence?.mode ?? null,
+          repeat_unit: recurrence?.unit ?? null,
+          repeat_interval: recurrence?.interval ?? null,
+          created_at: now,
+          updated_at: now,
+          created_by: userId,
+          updated_by: userId,
+        };
+      }
       api.post<{ Body: components["schemas"]["NewSuggestion"] }>(
         "/suggestions",
-        {
-          schema: {
-            body: {
-              ...contract.components.schemas.NewSuggestion,
-              properties: {
-                ...contract.components.schemas.NewSuggestion.properties,
-                recurrence: contract.components.schemas.Recurrence,
-              },
-            },
-          },
-        },
+        { schema: { body: newSuggestionSchema } },
         async (request, reply) => {
           const name = acceptableName(request.body.name);
           if (!name) return reply.code(400).send(unusableName);
@@ -297,16 +312,7 @@ export async function createApp(options: {
           const created = await db.transaction().execute(async (trx) => {
             const row = await trx
               .insertInto("suggestions")
-              .values({
-                name,
-                repeat_mode: recurrence?.mode ?? null,
-                repeat_unit: recurrence?.unit ?? null,
-                repeat_interval: recurrence?.interval ?? null,
-                created_at: now,
-                updated_at: now,
-                created_by: request.user.id,
-                updated_by: request.user.id,
-              })
+              .values(suggestionValues(name, recurrence, request.user.id, now))
               .returning("id")
               .executeTakeFirstOrThrow();
             return suggestionQuery(trx)
@@ -315,6 +321,69 @@ export async function createApp(options: {
           });
           notifyTasksChanged();
           return reply.code(201).send(suggestionResponse(created));
+        },
+      );
+      api.post<{ Body: components["schemas"]["ImportSuggestions"] }>(
+        "/suggestions/import",
+        {
+          schema: {
+            body: {
+              ...contract.components.schemas.ImportSuggestions,
+              properties: {
+                suggestions: {
+                  ...contract.components.schemas.ImportSuggestions.properties
+                    .suggestions,
+                  items: newSuggestionSchema,
+                },
+              },
+            },
+          },
+        },
+        async (request, reply) => {
+          const now = new Date().toISOString();
+          const entries: ReturnType<typeof suggestionValues>[] = [];
+          for (const input of request.body.suggestions) {
+            const name = acceptableName(input.name);
+            if (!name) return reply.code(400).send(unusableName);
+            entries.push(
+              suggestionValues(name, input.recurrence, request.user.id, now),
+            );
+          }
+          const created = await db.transaction().execute(async (trx) => {
+            const names = new Set(
+              (
+                await trx.selectFrom("suggestions").select("name").execute()
+              ).map((row) => suggestionNameKey(row.name)),
+            );
+            const fresh = entries.filter((entry) => {
+              const key = suggestionNameKey(entry.name);
+              if (names.has(key)) return false;
+              names.add(key);
+              return true;
+            });
+            if (!fresh.length) return [];
+            // A single writer and this transaction make duplicate checking and insertion atomic.
+            const rows = await trx
+              .insertInto("suggestions")
+              .values(fresh)
+              .returning("id")
+              .execute();
+            return (
+              await suggestionQuery(trx)
+                .where(
+                  "id",
+                  "in",
+                  rows.map((row) => row.id),
+                )
+                .orderBy("id")
+                .execute()
+            ).map(suggestionResponse);
+          });
+          if (created.length) notifyTasksChanged();
+          return {
+            created,
+            skipped: entries.length - created.length,
+          } satisfies components["schemas"]["ImportSuggestionsResult"];
         },
       );
       api.post<{

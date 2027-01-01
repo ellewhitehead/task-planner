@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState, type FormEvent } from "react";
 import type { components } from "../../../packages/shared/src/api";
+import { SuggestionImport } from "./suggestion-import";
 
 type Suggestion = components["schemas"]["Suggestion"];
 type Recurrence = components["schemas"]["Recurrence"];
@@ -24,6 +25,9 @@ interface Props {
   suggestions: Suggestion[];
   busy: boolean;
   onUse: (suggestion: Suggestion) => void;
+  onImport: (
+    suggestions: NewSuggestion[],
+  ) => Promise<components["schemas"]["ImportSuggestionsResult"] | undefined>;
   onSave: (
     input: NewSuggestion,
     existing?: Suggestion,
@@ -40,7 +44,13 @@ function restoreFocus(targets: (HTMLElement | null | undefined)[]) {
   }
 }
 
-export function SuggestionLibrary({ suggestions, busy, onUse, onSave }: Props) {
+export function SuggestionLibrary({
+  suggestions,
+  busy,
+  onUse,
+  onSave,
+  onImport,
+}: Props) {
   const [editing, setEditing] = useState<{
     existing?: Suggestion;
     name: string;
@@ -288,6 +298,11 @@ export function SuggestionLibrary({ suggestions, busy, onUse, onSave }: Props) {
           </button>
         </form>
       )}
+      <SuggestionImport
+        suggestions={suggestions}
+        busy={busy}
+        onImport={onImport}
+      />
       {enabled.length ? list(enabled) : <p>No enabled suggestions.</p>}
       {!!hidden.length && (
         <details className="hidden-suggestions">

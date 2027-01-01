@@ -1,6 +1,7 @@
 import Database from "better-sqlite3";
 import { Kysely, SqliteDialect, sql, type Generated } from "kysely";
 import { Migrator } from "kysely/migration";
+import { suggestionNameKey } from "../../../packages/shared/src/names.js";
 
 interface Schema {
   users: {
@@ -330,6 +331,34 @@ export async function openDatabase(filename: string, busyTimeout = 5000) {
                 await sql`insert into sqlite_sequence (name, seq) values ('users', cast(${seq} as integer))`.execute(
                   db,
                 );
+            },
+          },
+          "006_medicine_cupboard_suggestion": {
+            async up(db) {
+              const name = "Check and sort medicine cupboard";
+              const existing = await db
+                .selectFrom("suggestions")
+                .select("name")
+                .execute();
+              if (
+                existing.some(
+                  (row) =>
+                    suggestionNameKey(row.name) === suggestionNameKey(name),
+                )
+              )
+                return;
+              const now = new Date().toISOString();
+              await db
+                .insertInto("suggestions")
+                .values({
+                  name,
+                  repeat_mode: null,
+                  repeat_unit: null,
+                  repeat_interval: null,
+                  created_at: now,
+                  updated_at: now,
+                })
+                .execute();
             },
           },
         };

@@ -940,6 +940,51 @@
         }
       }
     },
+    "/api/suggestions/import": {
+      "post": {
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ImportSuggestions"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Imported suggestions and number of duplicates skipped",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ImportSuggestionsResult"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid suggestion",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/SignInRequired"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "503": {
+            "$ref": "#/components/responses/KeysUnavailable"
+          }
+        }
+      }
+    },
     "/api/suggestions/{id}": {
       "post": {
         "parameters": [
@@ -1279,6 +1324,37 @@
           },
           "recurrence": {
             "$ref": "#/components/schemas/Recurrence"
+          }
+        }
+      },
+      "ImportSuggestions": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["suggestions"],
+        "properties": {
+          "suggestions": {
+            "type": "array",
+            "minItems": 1,
+            "maxItems": 500,
+            "items": {
+              "$ref": "#/components/schemas/NewSuggestion"
+            }
+          }
+        }
+      },
+      "ImportSuggestionsResult": {
+        "type": "object",
+        "required": ["created", "skipped"],
+        "properties": {
+          "created": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/Suggestion"
+            }
+          },
+          "skipped": {
+            "type": "integer",
+            "minimum": 0
           }
         }
       },

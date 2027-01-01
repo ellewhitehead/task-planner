@@ -979,3 +979,73 @@ for (const form of ["Create task", "Save suggestion", "Save"] as const)
     await expect(button).toHaveCount(0);
     await expect(returnsTo).toBeFocused();
   });
+
+test("preview and import CSV suggestions without creating tasks", async ({
+  page,
+}) => {
+  await signIn(page, "Demo user 1");
+  await page.getByRole("button", { name: "Add task", exact: true }).click();
+  await page.getByText("Suggested tasks", { exact: true }).click();
+  await expect(
+    page.getByText("Check and sort medicine cupboard", { exact: true }),
+  ).toBeVisible();
+  await page.getByText("Import suggestions from CSV", { exact: true }).click();
+  const name = `CSV test shelf ${Date.now()}`;
+  const input = page.getByLabel("CSV file");
+  const preview = page.getByRole("region", { name: "Import preview" });
+  const header = "name,repeat_mode,repeat_interval,repeat_unit\n";
+  await input.setInputFiles({
+    name: "suggestions.csv",
+    mimeType: "text/csv",
+    buffer: Buffer.from(`${header}${name},,,\nBroken,fixed,0,months`),
+  });
+  await expect(preview.getByText(/Line 3: repeat mode/)).toBeVisible();
+  await expect(
+    preview.getByRole("button", { name: "Import 1 suggestion" }),
+  ).toBeDisabled();
+  await input.setInputFiles({
+    name: "suggestions.csv",
+    mimeType: "text/csv",
+    buffer: Buffer.from(
+      `${header}${name},after_completion,2,months\n${name.toUpperCase()},,,\nCheck and sort medicine cupboard,,,`,
+    ),
+  });
+  await expect(
+    preview.getByText("1 ready to add · 2 duplicates to skip"),
+  ).toBeVisible();
+  await expect(
+    preview.getByText("Line 3 · Skip: Repeated in CSV"),
+  ).toBeVisible();
+  await expect(
+    preview.getByText("Line 4 · Skip: Already in library"),
+  ).toBeVisible();
+  await expect(
+    page
+      .locator(".suggestion-library > .suggestion-list")
+      .getByText(name, { exact: true }),
+  ).toHaveCount(0);
+  await preview.getByRole("button", { name: "Import 1 suggestion" }).click();
+  await expect(
+    page.getByText("Added 1 suggestion. Skipped 2 duplicates."),
+  ).toBeVisible();
+  await expect(input).toBeFocused();
+  const addCustom = page.getByRole("button", { name: "Add custom suggestion" });
+  await addCustom.click();
+  const editor = page.getByRole("form", { name: "New suggestion" });
+  await editor.getByLabel("Suggestion name").fill(`${name} manual`);
+  await editor.getByRole("button", { name: "Save suggestion" }).click();
+  await expect(editor).toHaveCount(0);
+  await expect(addCustom).toBeFocused();
+  const item = page
+    .locator(".suggestion-library > .suggestion-list")
+    .getByRole("listitem")
+    .filter({ has: page.getByText(name, { exact: true }) });
+  await expect(item).toBeVisible();
+  await item.getByRole("button", { name: "Use suggestion" }).click();
+  await expect(page.getByLabel("Task name")).toHaveValue(name);
+  await expect(
+    page.getByRole("combobox", { name: "Repeat", exact: true }),
+  ).toHaveValue("after_completion");
+  await page.getByRole("button", { name: "Tasks", exact: true }).click();
+  await expect(page.getByText(name, { exact: true })).toHaveCount(0);
+});
